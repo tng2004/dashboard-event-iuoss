@@ -1,0 +1,227 @@
+"""Xử lý ảnh (OpenCV), khuôn mặt (YuNet tìm mặt; SFace + face_recognition trích đặc trưng) và số BIB (RapidOCR).
+
+Module này chạy được trong tiến trình con (ProcessPoolExecutor), nên không import database.
+Các thư viện nặng chỉ được nạp khi cần.
+"""
+import base64
+import io
+import re
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from . import face_models
+from .config import settings
+
+cv2.setNumThreads(1)  # song song hoá bằng nhiều tiến trình, không để OpenCV tự chiếm hết CPU
+
+ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "MPO"}
+
+# Ngưỡng phát hiện mặt của YuNet
+DETECT_SCORE = 0.55
+DETECT_NMS = 0.3
+DETECT_TOP_K = 5000  # ảnh tập thể đông người vẫn không bị cắt bớt
+# YuNet bỏ sót mặt quá to (selfie cận mặt), nên dò thêm một lượt trên ảnh thu nhỏ
+DETECT_SMALL_SIDE = 640
+# khung nằm lọt phần lớn trong khung tin cậy hơn là phát hiện thừa (IoU nhỏ nên NMS không bắt được)
+DETECT_COVERED = 0.7
+
+# mỗi khuôn mặt: 128 số SFace + 128 số dlib (face_recognition), float32
+ENCODING_SIZE = 256
+
+_engines = None
+_fr = None
+_ocr = None
+
+
+class BadImage(ValueError):
+    """Ảnh người dùng gửi lên không dùng được. Nội dung lỗi hiển thị cho người dùng."""
+
+
+def face_lib():
+    """face_recognition (dlib ResNet), nạp 1 lần cho mỗi tiến trình."""
+    global _fr
+    if _fr is None:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # cảnh báo pkg_resources của face_recognition_models
+            import face_recognition
+        _fr = face_recognition
+    return _fr
+
+
+def face_engines():
+    """(YuNet, SFace), nạp 1 lần cho mỗi tiến trình."""
+    global _engines
+    if _engines is None:
+        detector = cv2.FaceDetectorYN.create(str(settings.model_dir / face_models.YUNET), "", (320, 320),
+                                             DETECT_SCORE, DETECT_NMS, DETECT_TOP_K)
+        recognizer = cv2.FaceRecognizerSF.create(str(settings.model_dir / face_models.SFACE), "")
+        _engines = detector, recognizer
+    return _engines
+
+
+def ocr_engine():
+    global _ocr
+    if _ocr is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+    return _ocr
+
+
+def warm_up():
+    face_engines()
+    face_lib()
+
+
+def decode(data: bytes, max_pixels: int | None = None) -> np.ndarray:
+    """Giải mã thành ảnh BGR, đã xoay đúng theo EXIF. Kiểm tra kích thước trước khi giải mã."""
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            fmt, (w, h) = probe.format, probe.size
+    except Image.DecompressionBombError:
+        raise BadImage("Ảnh có độ phân giải quá lớn.") from None
+    except Exception:
+        raise BadImage("Không đọc được ảnh. Hãy dùng ảnh JPG, PNG hoặc WEBP.") from None
+    if fmt not in ALLOWED_FORMATS:
+        raise BadImage("Định dạng chưa hỗ trợ. Hãy dùng ảnh JPG, PNG hoặc WEBP.")
+    if max_pixels and w * h > max_pixels:
+        raise BadImage("Ảnh có độ phân giải quá lớn.")
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise BadImage("Ảnh bị hỏng, hãy thử ảnh khác.")
+    return img
+
+
+def fit(img: np.ndarray, max_side: int) -> np.ndarray:
+    h, w = img.shape[:2]
+    scale = max_side / max(h, w)
+    if scale >= 1:
+        return img
+    return cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+
+
+def to_jpeg(img: np.ndarray, quality: int = 85) -> bytes:
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])
+    if not ok:
+        raise RuntimeError("Không nén được ảnh")
+    return buf.tobytes()
+
+
+def detect_faces(img: np.ndarray) -> list[np.ndarray]:
+    """Trả về các dòng kết quả YuNet (khung x, y, w, h, 5 điểm mốc, độ tin cậy) theo toạ độ của `img`."""
+    detector, _ = face_engines()
+    sizes = [img]
+    if max(img.shape[:2]) > DETECT_SMALL_SIDE:
+        sizes.append(fit(img, DETECT_SMALL_SIDE))
+    candidates = []
+    for sized in sizes:
+        h, w = sized.shape[:2]
+        detector.setInputSize((w, h))
+        _, rows = detector.detect(sized)
+        if rows is None:
+            continue
+        scale = np.array([img.shape[1] / w, img.shape[0] / h], np.float32)
+        for row in rows:
+            row = row.copy()
+            row[:14] *= np.tile(scale, 7)
+            candidates.append(row)
+    if not candidates:
+        return []
+    # bỏ các khung trùng nhau giữa 2 lượt dò
+    keep = cv2.dnn.NMSBoxes([r[:4].tolist() for r in candidates], [float(r[14]) for r in candidates],
+                            DETECT_SCORE, DETECT_NMS)
+    kept = []
+    # NMSBoxes trả về theo độ tin cậy giảm dần
+    for i in np.asarray(keep).reshape(-1):
+        row = candidates[int(i)]
+        if not any(_covered(row[:4], other[:4]) > DETECT_COVERED for other in kept):
+            kept.append(row)
+    return kept
+
+
+def _covered(a, b) -> float:
+    """Tỉ lệ diện tích phần giao so với khung nhỏ hơn. Khung mặt có dạng x, y, w, h."""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return float(max(0, w) * max(0, h) / max(1.0, min(a[2] * a[3], b[2] * b[3])))
+
+
+def find_faces(img: np.ndarray, limit: int | None = None):
+    """Trả về [(box, encoding)], khuôn mặt lớn xếp trước. box = (top, right, bottom, left).
+
+    encoding gồm ENCODING_SIZE số float32: 128 số SFace (chuẩn hoá độ dài 1, so bằng cosine)
+    rồi 128 số dlib của face_recognition (so bằng khoảng cách Euclid). Khung mặt lấy từ YuNet cho cả hai.
+    """
+    rows = sorted(detect_faces(img), key=lambda r: r[2] * r[3], reverse=True)
+    if limit:
+        rows = rows[:limit]
+    if not rows:
+        return []
+    _, recognizer = face_engines()
+    h, w = img.shape[:2]
+    boxes, sface = [], []
+    for row in rows:
+        x, y, fw, fh = (float(v) for v in row[:4])
+        boxes.append((max(0, round(y)), min(w, round(x + fw)), min(h, round(y + fh)), max(0, round(x))))
+        # alignCrop xoay thẳng đầu, đưa mắt, mũi, miệng về vị trí chuẩn trước khi trích đặc trưng
+        feature = recognizer.feature(recognizer.alignCrop(img, row.reshape(1, -1)))
+        vector = np.array(feature, dtype=np.float32).reshape(-1)
+        sface.append(vector / np.linalg.norm(vector))
+    rgb = np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    dlib = face_lib().face_encodings(rgb, known_face_locations=boxes)
+    return [(box, np.concatenate([s, np.asarray(d, np.float32)])) for box, s, d in zip(boxes, sface, dlib)]
+
+
+def face_crop(img: np.ndarray, box, size: int = 160) -> str:
+    top, right, bottom, left = box
+    pad = int((bottom - top) * 0.35)
+    h, w = img.shape[:2]
+    crop = img[max(0, top - pad):min(h, bottom + pad), max(0, left - pad):min(w, right + pad)]
+    return "data:image/jpeg;base64," + base64.b64encode(to_jpeg(fit(crop, size), 85)).decode()
+
+
+def normalize_bib(text: str) -> str:
+    return re.sub(r"[^0-9A-Z]", "", text.upper())
+
+
+def find_bibs(img: np.ndarray, pattern: str, min_score: float = 0.6):
+    """Đọc số BIB: trả về [(số, độ tin cậy)], không trùng lặp."""
+    result, _ = ocr_engine()(img)
+    regex = re.compile(pattern)
+    found: dict[str, float] = {}
+    for _box, text, score in result or []:
+        # một vùng chữ có thể gồm nhiều từ, ví dụ "IU RUN 1234"
+        for part in [text, *text.split()]:
+            number = normalize_bib(part)
+            if float(score) >= min_score and len(number) <= 16 and regex.fullmatch(number):
+                found[number] = max(found.get(number, 0), float(score))
+    return sorted(found.items(), key=lambda kv: -kv[1])
+
+
+def qr_svg(text: str, module: int = 8, quiet: int = 4) -> str:
+    """Mã QR dạng SVG, dùng bộ mã hoá có sẵn của OpenCV (không cần thêm thư viện)."""
+    matrix = cv2.QRCodeEncoder.create().encode(text)  # 0 = ô đen, đã có sẵn lề 2 ô
+    size = (matrix.shape[0] + 2 * quiet) * module
+    path = "".join(f"M{(x + quiet) * module},{(y + quiet) * module}h{module}v{module}h-{module}z"
+                   for y, x in zip(*np.nonzero(matrix == 0)))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" width="{size}" height="{size}" '
+            f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/>'
+            f'<path fill="#000" d="{path}"/></svg>')
+
+
+def normalize_photo(data: bytes, *, max_pixels: int, max_side: int) -> bytes:
+    """Giải mã, xoay đúng chiều, thu nhỏ và nén lại thành JPEG (bỏ EXIF, kể cả vị trí GPS)."""
+    return to_jpeg(fit(decode(data, max_pixels), max_side), 90)
+
+
+def analyze_upload(data: bytes, *, max_pixels: int, max_side: int, max_faces: int, bib_pattern: str | None):
+    """Công việc của 1 tiến trình nhận diện đối với 1 ảnh người dùng tải lên."""
+    img = fit(decode(data, max_pixels), max_side)
+    faces = find_faces(img, limit=max_faces)
+    bibs = [n for n, _ in find_bibs(img, bib_pattern)][:5] if bib_pattern else []
+    return {
+        "faces": [{"crop": face_crop(img, box), "encoding": enc.tobytes()} for box, enc in faces],
+        "bibs": bibs,
+    }

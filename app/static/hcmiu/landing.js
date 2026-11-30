@@ -1,0 +1,413 @@
+"use strict";
+/* Trang chủ HCMIU Run: thông tin giải + tìm ảnh + chứng nhận, gọi đúng API của webapp. */
+
+const $ = (id) => document.getElementById(id);
+const RACE_START = Date.parse("2026-12-04T07:15:00+07:00");
+const MAX_SIDE = 1280;   // thu nhỏ ảnh selfie ngay trên điện thoại trước khi gửi
+const PAGE = 30;
+
+let slug = "";
+let event_ = null;
+let runnerSession = "";
+let faceSession = null;
+let selected = new Set();
+let results = [];
+let shown = 0;
+let current = 0;
+let busy = false;
+let certByPhone = false;   // đăng nhập chứng nhận bằng SĐT + ngày sinh thay vì CCCD
+
+/* ---------- tiện ích ---------- */
+function status(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+  if (text && !isError) setTimeout(() => { if ($("status").textContent === text) status(""); }, 4000);
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function stored(key) {
+  try { return sessionStorage.getItem(key + ":" + slug) || ""; } catch { return ""; }
+}
+function store(key, value) {
+  try {
+    if (value) sessionStorage.setItem(key + ":" + slug, value);
+    else sessionStorage.removeItem(key + ":" + slug);
+  } catch { /* chế độ riêng tư */ }
+}
+const eventUrl = (path) => `/api/events/${encodeURIComponent(slug)}${path}`;
+
+/* Gọi API; khi máy chủ bận (503/429) thì tự chờ rồi thử lại, giãn ngẫu nhiên để không dồn cùng lúc. */
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const code = stored("code");
+  if (code) headers["X-Access-Code"] = encodeURIComponent(code);
+  if (runnerSession && path.includes("/runner/")) headers["X-Runner-Session"] = runnerSession;
+  for (let attempt = 1; ; attempt++) {
+    let response;
+    try {
+      response = await fetch(path, { ...options, headers });
+    } catch {
+      if (attempt >= 3) throw new Error("Mất kết nối mạng, vui lòng thử lại.");
+      await sleep(1500 * attempt);
+      continue;
+    }
+    if (response.ok) return response.json();
+    if ((response.status === 503 || response.status === 429) && attempt < 8) {
+      const wait = Math.min(Number(response.headers.get("Retry-After")) || 5, 30) + Math.random() * 3;
+      status(`Đang đông người dùng, bạn đang xếp hàng. Tự thử lại sau ${Math.ceil(wait)} giây…`);
+      await sleep(wait * 1000);
+      continue;
+    }
+    let detail = "Có lỗi xảy ra, vui lòng thử lại.";
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch { /* không phải JSON */ }
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
+  }
+}
+
+async function run(task) {
+  if (busy) return;
+  busy = true;
+  syncButtons();
+  try { await task(); } catch (error) { status(error.message, true); } finally { busy = false; syncButtons(); }
+}
+
+function setPressed(buttons, active) {
+  for (const button of buttons) {
+    const on = button === active;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
+/* ---------- đếm ngược ---------- */
+function tick() {
+  const left = Math.max(0, RACE_START - Date.now());
+  const pad = (n) => String(n).padStart(2, "0");
+  $("cd-d").textContent = pad(Math.floor(left / 86400000));
+  $("cd-h").textContent = pad(Math.floor(left / 3600000) % 24);
+  $("cd-m").textContent = pad(Math.floor(left / 60000) % 60);
+  $("cd-s").textContent = pad(Math.floor(left / 1000) % 60);
+  $("digits").hidden = left === 0;
+  $("cd-done").hidden = left > 0;
+}
+
+/* ---------- cự ly ---------- */
+const COURSES = {
+  3: { close: "07:55", map: "/static/hcmiu/img/map-3km.jpg",
+    alt: "Bản đồ đường chạy 3 km quanh hồ đá, xuất phát và về đích tại Trường Đại học Quốc tế",
+    desc: "Một vòng quanh hồ đá theo đường Nguyễn Du, Thomas Edison và Marie Curie, xuất phát và về đích tại cổng trường." },
+  6: { close: "08:35", map: "/static/hcmiu/img/map-6km.jpg",
+    alt: "Bản đồ đường chạy 6 km, chạy 2 vòng quanh hồ đá",
+    desc: "Hai vòng của đường 3 km. Hết vòng 1, tiếp tục chạy vòng 2 trước khi rẽ phải về đích." },
+};
+function showCourse(button) {
+  const km = button.dataset.km;
+  const course = COURSES[km];
+  setPressed(document.querySelectorAll("[data-km]"), button);
+  $("km-num").textContent = km;
+  $("km-close").textContent = course.close;
+  $("km-desc").textContent = course.desc;
+  const img = $("map-img");
+  img.src = course.map;
+  img.alt = course.alt;
+  img.classList.remove("swap");
+  void img.offsetWidth;   // chạy lại hiệu ứng hiện dần
+  img.classList.add("swap");
+  $("map-link").href = course.map;
+}
+
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+/* ---------- tìm ảnh ---------- */
+function syncButtons() {
+  const off = busy || !$("consent").checked || !event_;
+  for (const id of ["camera", "picker"]) {
+    $(id).disabled = off;
+    $(id + "-btn").classList.toggle("disabled", off);
+  }
+  $("find").disabled = busy || selected.size === 0;
+}
+
+function showTab(byBib) {
+  setPressed([$("tab-face"), $("tab-bib")], byBib ? $("tab-bib") : $("tab-face"));
+  $("face-panel").hidden = byBib;
+  $("bib-panel").hidden = !byBib;
+  $("chooser").hidden = true;
+  clearResults();
+}
+
+function clearResults() {
+  results = [];
+  shown = 0;
+  $("grid").replaceChildren();
+  $("results").hidden = true;
+  $("skeleton").hidden = true;
+}
+
+/* Chưa có ảnh nào thì không gửi selfie lên máy chủ, chỉ báo cho người dùng. */
+function noPhotosYet() {
+  if (event_ && event_.photos) return false;
+  $("chooser").hidden = true;
+  $("results").hidden = false;
+  $("skeleton").hidden = false;
+  $("grid").replaceChildren();
+  $("more").hidden = true;
+  $("count").textContent = "Ảnh sự kiện sẽ có sau Raceday 04.12.2026. Khi đó ảnh của bạn hiện ngay tại đây.";
+  return true;
+}
+
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();   // trình duyệt tự xoay ảnh theo EXIF
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+    if (!blob) throw new Error("toBlob");
+    return blob;
+  } catch {
+    throw new Error("Không mở được ảnh này. Hãy dùng ảnh JPG hoặc PNG.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function upload(input) {
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  await run(async () => {
+    clearResults();
+    if (noPhotosYet()) return;
+    status("Đang nhận diện khuôn mặt…");
+    const form = new FormData();
+    form.append("file", await shrink(file), "photo.jpg");
+    form.append("consent", "true");
+    const data = await api(eventUrl("/detect"), { method: "POST", body: form });
+    faceSession = data.session;
+    status("");
+    showFaces(data.faces);
+    if (data.faces.length === 1) await findFaces();
+  });
+}
+
+function showFaces(faces) {
+  selected = new Set(faces.length ? [0] : []);
+  $("faces").replaceChildren(...faces.map((face) => {
+    const button = el("button", "face");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(selected.has(face.index)));
+    const img = el("img");
+    img.src = face.crop;
+    img.alt = "";
+    button.append(img, el("span", "", `Người ${face.index + 1}`));
+    button.onclick = () => {
+      if (!selected.delete(face.index)) selected.add(face.index);
+      button.setAttribute("aria-pressed", String(selected.has(face.index)));
+      $("mode").hidden = selected.size < 2;
+      syncButtons();
+    };
+    return button;
+  }));
+  $("mode").hidden = true;
+  $("find").hidden = faces.length === 0;
+  $("chooser-hint").textContent = faces.length > 1
+    ? `Tìm thấy ${faces.length} khuôn mặt. Chạm để chọn một hoặc nhiều người.`
+    : faces.length === 1 ? "Đã nhận ra khuôn mặt của bạn."
+    : "Không thấy khuôn mặt nào. Hãy chụp chính diện, đủ sáng, không che mặt.";
+  $("chooser").hidden = false;
+  syncButtons();
+}
+
+async function findFaces() {
+  status("Đang tìm ảnh…");
+  const mode = selected.size > 1 ? document.querySelector("input[name=mode]:checked").value : "any";
+  showResults(await api(eventUrl("/search"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session: faceSession, faces: [...selected], mode }),
+  }));
+}
+
+async function findBib(number) {
+  clearResults();
+  if (noPhotosYet()) return;
+  status("Đang tìm ảnh…");
+  showResults(await api(eventUrl(`/bib/${encodeURIComponent(number)}`)));
+}
+
+function showResults(data) {
+  clearResults();
+  status("");
+  results = data.results;
+  $("results").hidden = false;
+  $("count").textContent = results.length
+    ? (data.total > results.length ? `Hiển thị ${results.length}/${data.total} ảnh` : `Tìm thấy ${results.length} ảnh của bạn`)
+    : "Chưa tìm thấy ảnh phù hợp. Ảnh có thể vẫn đang được cập nhật, bạn thử lại sau nhé.";
+  addPage();
+  $("results").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function addPage() {
+  const start = shown;
+  shown = Math.min(results.length, shown + PAGE);
+  $("grid").append(...results.slice(start, shown).map((photo, i) => {
+    const button = el("button");
+    button.type = "button";
+    const img = el("img");
+    img.src = photo.thumb;
+    img.loading = "lazy";
+    img.alt = `Ảnh ${start + i + 1}`;
+    button.append(img);
+    button.onclick = () => openViewer(start + i);
+    return button;
+  }));
+  $("more").hidden = shown >= results.length;
+}
+
+function openViewer(index) {
+  current = (index + results.length) % results.length;
+  $("viewer-img").src = results[current].preview;
+  $("download").href = results[current].download;
+  if (!$("viewer").open) $("viewer").showModal();
+}
+
+/* ---------- chứng nhận ---------- */
+function showCert(runner) {
+  $("cert-login").hidden = true;
+  $("cert-view").hidden = false;
+  $("c-name").textContent = runner.full_name;
+  $("c-bib").textContent = runner.bib;
+  $("c-km").textContent = runner.distance || "—";
+  $("c-download").hidden = !runner.certificate;
+  if (runner.certificate) $("c-download").href = runner.certificate;
+  $("c-upload").textContent = runner.photo_at ? "Gửi ảnh khác" : "Gửi ảnh để in lên chứng nhận";
+  $("c-state").textContent = runner.certificate
+    ? "Chứng nhận của bạn đã sẵn sàng."
+    : runner.photo_at
+      ? `Đã nhận ảnh của bạn lúc ${runner.photo_at.replace("T", " ")}. Chứng nhận sẽ có sau khi giải kết thúc.`
+      : "Bạn chưa gửi ảnh. Gửi một tấm ảnh sau khi về đích để ban tổ chức in lên chứng nhận.";
+}
+
+function logoutRunner() {
+  runnerSession = "";
+  store("runner", "");
+  $("cert-view").hidden = true;
+  $("cert-login").hidden = false;
+}
+
+async function loadRunner() {
+  runnerSession = stored("runner");
+  if (!runnerSession) return;
+  try {
+    showCert(await api(eventUrl("/runner/me")));
+  } catch {
+    logoutRunner();
+  }
+}
+
+/* ---------- thanh trên cùng ---------- */
+function syncNav() {
+  document.querySelector(".nav").classList.toggle("scrolled", window.scrollY > 40);
+}
+window.addEventListener("scroll", syncNav, { passive: true });
+syncNav();
+
+/* ---------- ẩn/hiện theo cấu hình trong trang quản trị ---------- */
+/* Khối có data-feature mặc định ẩn trong HTML, chỉ hiện khi chức năng đang bật, để khối đã tắt không loé lên. */
+const LANDING_BLOCKS = ["intro", "facts", "schedule", "course"];
+function applyFeatures(features) {
+  const on = (key) => (key in features ? features[key] : LANDING_BLOCKS.includes(key));
+  for (const node of document.querySelectorAll("[data-feature]")) {
+    node.hidden = !node.dataset.feature.split(" ").some(on);
+  }
+  // "Khám phá thêm" kéo xuống khối đầu tiên còn hiện
+  const first = document.querySelector("main > section[data-feature]:not([hidden])");
+  $("cue").hidden = !first;
+  if (first) $("cue").href = "#" + first.id;
+}
+
+/* ---------- khởi động ---------- */
+async function start() {
+  tick();
+  setInterval(tick, 1000);
+  let site;
+  try {
+    site = await api("/api/site");
+  } catch (error) {
+    applyFeatures({});   // không tải được cấu hình: vẫn hiện thông tin giải, ẩn tìm ảnh và chứng nhận
+    throw error;
+  }
+  applyFeatures(site.features || {});
+  slug = site.landing_event || "";
+  for (const link of document.querySelectorAll(".runner-link")) {
+    link.href = "/runner?e=" + encodeURIComponent(slug);
+  }
+  const events = await api("/api/events");
+  event_ = events.find((e) => e.slug === slug) || null;
+  $("not-open").hidden = Boolean(event_);
+  syncButtons();
+  if (event_) await loadRunner();
+}
+
+document.querySelectorAll("[data-km]").forEach((b) => { b.onclick = () => showCourse(b); });
+$("tab-face").onclick = () => showTab(false);
+$("tab-bib").onclick = () => showTab(true);
+$("consent").onchange = syncButtons;
+$("camera").onchange = (e) => upload(e.target);
+$("picker").onchange = (e) => upload(e.target);
+$("find").onclick = () => run(findFaces);
+$("more").onclick = addPage;
+$("bib-panel").onsubmit = (e) => {
+  e.preventDefault();
+  if (!event_) { status("Sự kiện chưa mở trên hệ thống.", true); return; }
+  run(() => findBib($("bib-find").value.trim()));
+};
+$("prev").onclick = () => openViewer(current - 1);
+$("next").onclick = () => openViewer(current + 1);
+$("close").onclick = () => $("viewer").close();
+
+$("cert-login").onsubmit = (e) => {
+  e.preventDefault();
+  if (!event_) { status("Sự kiện chưa mở trên hệ thống.", true); return; }
+  run(async () => {
+    const data = await api(eventUrl("/runner/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(certByPhone
+        ? { phone: $("cert-phone").value.trim(), birth_date: $("cert-birth").value.trim() }
+        : { id_number: $("cert-id").value.trim() }),
+    });
+    runnerSession = data.session;
+    store("runner", runnerSession);   // dùng chung với trang Cổng vận động viên
+    $("cert-id").value = "";
+    showCert(data.runner);
+  });
+};
+function certLoginBy(phone) {
+  certByPhone = phone;
+  setPressed([$("cert-by-id"), $("cert-by-phone")], phone ? $("cert-by-phone") : $("cert-by-id"));
+  $("cert-id-box").hidden = phone;
+  $("cert-phone-box").hidden = !phone;
+  $("cert-id").required = !phone;
+  $("cert-phone").required = phone;
+  $("cert-birth").required = phone;
+}
+$("cert-by-id").onclick = () => certLoginBy(false);
+$("cert-by-phone").onclick = () => certLoginBy(true);
+$("c-logout").onclick = () => { logoutRunner(); status("Đã đăng xuất."); };
+
+run(start);

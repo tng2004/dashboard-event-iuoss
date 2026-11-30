@@ -1,0 +1,956 @@
+"use strict";
+/* Trang quản trị. Phiên đăng nhập gửi qua header X-Admin-Session; nội dung chèn bằng DOM API (CSP). */
+
+const $ = (id) => document.getElementById(id);
+const VIEWS = {
+  overview: ["Vận hành", "Tổng quan"], pickup: ["Vận hành", "Phát áo"],
+  runners: ["Dữ liệu", "Vận động viên"], import: ["Dữ liệu", "Nhập dữ liệu"], photos: ["Dữ liệu", "Ảnh & chứng nhận"],
+  events: ["Hệ thống", "Sự kiện"], landing: ["Hệ thống", "Landing & chức năng"],
+  terms: ["Hệ thống", "Điều khoản & mã phát áo"],
+  admins: ["Người dùng", "Người dùng"], roles: ["Người dùng", "Phân quyền"], logs: ["Người dùng", "Nhật ký thao tác"],
+};
+/* Quyền cần để mở từng trang (có một trong các quyền là đủ); không có trong danh sách thì ai cũng mở được. */
+const VIEW_PERMS = {
+  pickup: ["pickup"], runners: ["runners.view"], import: ["runners.import"], photos: ["certs"],
+  events: ["events"], landing: ["landing"], terms: ["terms"], admins: ["admins"], roles: ["admins"], logs: ["logs"],
+};
+const can = (...perms) => Boolean(me && perms.some((p) => me.permissions.includes(p)));
+const canView = (name) => !VIEW_PERMS[name] || can(...VIEW_PERMS[name]);
+const KINDS = { run: "Giải chạy", graduation: "Lễ tốt nghiệp", other: "Sự kiện" };
+const fmt = new Intl.NumberFormat("vi-VN");
+const n = (v) => fmt.format(v || 0);
+const when = (iso) => (iso ? iso.replace("T", " ") : "");
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+
+let session = "";
+let me = null;
+let events = [];
+let slug = "";
+let view = "overview";
+let refreshTimer = 0;
+const rn = { page: 1, pages: 1, q: "", status: "all", current: null };
+let pickupCurrent = null;
+let photoUrl = "";
+const lg = { page: 1, pages: 1 };
+let roles = [];          // vai trò (trang Người dùng, Phân quyền)
+let catalog = [];        // danh sách quyền
+let matrix = {};         // role id -> Set quyền đang tick (chưa lưu)
+
+/* ---------- Tiện ích ---------- */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) node.append(c);
+  return node;
+}
+const tag = (text, kind = "") => el("span", { class: `tag ${kind}`, text });
+
+function toast(text, isError = false) {
+  const t = $("toast");
+  t.textContent = text;
+  t.className = "toast " + (isError ? "err" : "ok");
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, isError ? 6000 : 3500);
+}
+
+function stored(key) {
+  try { return sessionStorage.getItem(key) || localStorage.getItem(key) || ""; } catch { return ""; }
+}
+function store(key, value, remember = true) {
+  try {
+    sessionStorage.removeItem(key);
+    localStorage.removeItem(key);
+    if (value) (remember ? localStorage : sessionStorage).setItem(key, value);
+  } catch { /* chế độ riêng tư */ }
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (session) headers["X-Admin-Session"] = session;
+  let { body, method = "GET" } = options;
+  if (options.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.json);
+    if (method === "GET") method = "POST";
+  }
+  let response;
+  try {
+    response = await fetch("/api/admin" + path, { method, body, headers });
+  } catch {
+    throw new Error("Mất kết nối tới máy chủ.");
+  }
+  if (response.status === 401 && !path.startsWith("/login")) {
+    signOut(false);
+    throw new Error("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.");
+  }
+  if (!response.ok) {
+    let detail = "Có lỗi xảy ra, vui lòng thử lại.";
+    try {
+      const data = await response.json();
+      if (typeof data.detail === "string") detail = data.detail;
+      else if (Array.isArray(data.detail)) detail = "Dữ liệu nhập chưa hợp lệ.";
+    } catch { /* không phải JSON */ }
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
+  }
+  return options.raw ? response : response.json();
+}
+
+async function busy(button, task) {
+  if (button) button.disabled = true;
+  try { return await task(); } catch (error) { toast(error.message, true); } finally { if (button) button.disabled = false; }
+}
+
+/** Tải file cần header đăng nhập: lấy về dạng blob rồi bấm link tạm. */
+async function download(path, fallbackName) {
+  const response = await api(path, { raw: true });
+  const match = /filename="?([^";]+)"?/.exec(response.headers.get("content-disposition") || "");
+  const url = URL.createObjectURL(await response.blob());
+  const a = el("a", { href: url, download: match ? match[1] : fallbackName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const enc = encodeURIComponent;
+const ev = () => events.find((e) => e.slug === slug);
+const evPath = (p = "") => `/events/${enc(slug)}${p}`;
+
+/* ---------- Đăng nhập ---------- */
+function showLogin() {
+  $("app").hidden = true;
+  $("login-screen").hidden = false;
+  $("login-form").hidden = false;
+  $("setup-form").hidden = true;
+  setTimeout(() => $("login-user").focus(), 50);
+}
+
+function signOut(callServer = true) {
+  if (callServer && session) api("/logout", { json: {} }).catch(() => {});
+  session = "";
+  me = null;
+  store("admin:session", "");
+  clearInterval(refreshTimer);
+  showLogin();
+}
+
+$("login-eye").onclick = () => {
+  const input = $("login-pass");
+  input.type = input.type === "password" ? "text" : "password";
+};
+
+$("login-form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("login-error").textContent = "";
+  const button = e.submitter || $("login-form").querySelector("button:not([type])");
+  button.disabled = true;
+  try {
+    const data = await api("/login", { json: { username: $("login-user").value.trim(), password: $("login-pass").value } });
+    session = data.session;
+    store("admin:session", session, $("login-remember").checked);
+    $("login-pass").value = "";
+    await enter(data.admin);
+  } catch (error) {
+    $("login-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
+async function enter(admin) {
+  me = admin;
+  $("user-name").textContent = admin.full_name || admin.username;
+  $("user-avatar").textContent = (admin.full_name || admin.username).trim().slice(0, 1).toUpperCase();
+  $("login-screen").hidden = true;
+  $("app").hidden = false;
+  applyPermissions();
+  await loadEvents();
+  $("open-site").href = publicUrl("/");
+  const wanted = (location.hash || "").slice(1);
+  go(VIEWS[wanted] ? wanted : "overview");
+}
+
+/* Ẩn mục menu và nút mà tài khoản không có quyền (máy chủ vẫn kiểm tra lại từng thao tác). */
+function applyPermissions() {
+  for (const b of document.querySelectorAll(".nav button")) b.hidden = !canView(b.dataset.view);
+  for (const group of document.querySelectorAll(".nav-group")) {
+    group.hidden = ![...group.querySelectorAll("button")].some((b) => !b.hidden);
+  }
+  $("rn-export").hidden = !can("runners.export");
+  $("rd-save").hidden = !can("runners.edit");
+  $("rd-pickup").hidden = !can("pickup");
+  for (const b of document.querySelectorAll('[data-goto="pickup"]')) b.hidden = !can("pickup");
+  for (const b of document.querySelectorAll('[data-goto="events"]')) b.hidden = !can("events");
+}
+
+/* ---------- Khung ---------- */
+async function loadEvents() {
+  const data = await api("/overview");
+  events = data.events;
+  enter.system = data.system;
+  const select = $("event-select");
+  const keep = slug || stored("admin:event");
+  select.replaceChildren(...events.map((e) => el("option", { value: e.slug, text: e.is_active ? e.name : `${e.name} (đã đóng)` })));
+  const fallback = events.find((e) => e.landing) || events[0];
+  slug = events.some((e) => e.slug === keep) ? keep : (fallback ? fallback.slug : "");
+  select.value = slug;
+  $("event-select").closest(".event-pick").hidden = !events.length;
+  return data;
+}
+
+$("event-select").onchange = () => {
+  slug = $("event-select").value;
+  store("admin:event", slug);
+  rn.page = 1;
+  pickupCurrent = null;
+  go(view);
+};
+
+function go(name) {
+  if (!canView(name)) name = "overview";
+  view = name;
+  history.replaceState(null, "", "#" + name);
+  for (const section of document.querySelectorAll("[data-page]")) section.hidden = section.dataset.page !== name;
+  for (const b of document.querySelectorAll(".nav button")) b.classList.toggle("active", b.dataset.view === name);
+  const [group, page] = VIEWS[name];
+  $("crumb-group").textContent = group;
+  $("crumb-page").textContent = page;
+  $("page-title").textContent = page;
+  document.title = `${page} · Dashboard HCMIU Run Data`;
+  $("app").classList.remove("open");
+  $("scrim").hidden = true;
+  clearInterval(refreshTimer);
+  const loader = LOADERS[name];
+  if (loader) busy(null, loader);
+  if (name === "overview" || name === "pickup") {
+    refreshTimer = setInterval(() => { if (!document.hidden) LOADERS[name](true).catch(() => {}); }, 15000);
+  }
+}
+
+for (const b of document.querySelectorAll(".nav button")) b.onclick = () => go(b.dataset.view);
+document.addEventListener("click", (e) => {
+  const target = e.target.closest("[data-goto]");
+  if (target) go(target.dataset.goto);
+  if (!e.target.closest(".user-menu")) { $("user-pop").hidden = true; $("user-btn").setAttribute("aria-expanded", "false"); }
+});
+$("toggle-sider").onclick = () => {
+  if (matchMedia("(max-width: 860px)").matches) {
+    const open = !$("app").classList.contains("open");
+    $("app").classList.toggle("open", open);
+    $("scrim").hidden = !open;
+  } else {
+    $("app").classList.toggle("collapsed");
+  }
+};
+$("scrim").onclick = () => { $("app").classList.remove("open"); $("scrim").hidden = true; };
+$("user-btn").onclick = () => {
+  const open = $("user-pop").hidden;
+  $("user-pop").hidden = !open;
+  $("user-btn").setAttribute("aria-expanded", String(open));
+};
+$("logout").onclick = () => signOut();
+for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
+
+/* ---------- Tổng quan ---------- */
+function setBar(id, value, total) {
+  $(id).style.width = pct(value, total) + "%";
+}
+
+async function loadOverview(quiet = false) {
+  const data = quiet ? await api("/overview") : await loadEvents();
+  if (quiet) events = data.events;
+  enter.system = data.system;
+  const e = ev();
+  $("no-event").hidden = Boolean(e);
+  $("ov").hidden = !e;
+  if (!e) return;
+  $("ov-name").textContent = e.name.toLocaleUpperCase("vi");
+  $("ov-tags").replaceChildren(
+    tag(e.is_active ? "Đang mở" : "Đã đóng", e.is_active ? "lime" : ""),
+    e.landing ? tag("Trang chủ") : null,
+    tag(e.needs_code ? "Có mã truy cập" : "Công khai"),
+    e.bib_enabled ? tag("Tìm theo BIB") : null,
+    e.pickup_enabled ? tag("Đang phát áo") : null);
+  $("st-photos").textContent = n(e.photos);
+  $("st-photos-sub").textContent = `${n(e.faces)} khuôn mặt · ${n(e.errors)} lỗi`;
+  $("st-runners").textContent = n(e.runners);
+  $("st-runners-sub").textContent = e.runners ? "đã nhập danh sách" : "chưa nhập danh sách";
+  $("st-shirts").textContent = n(e.shirts_received);
+  setBar("st-shirts-bar", e.shirts_received, e.runners);
+  $("st-shirts-sub").textContent = `${pct(e.shirts_received, e.runners)}% · còn ${n(e.runners - e.shirts_received)}`;
+  $("st-terms").textContent = e.has_terms ? n(e.terms_accepted) : "—";
+  setBar("st-terms-bar", e.terms_accepted, e.has_terms ? e.runners : 0);
+  $("st-terms-sub").textContent = e.has_terms ? `${pct(e.terms_accepted, e.runners)}% VĐV` : "chưa đặt điều khoản";
+  $("st-uploads").textContent = n(e.runner_photos);
+  $("st-certs").textContent = n(e.certificates);
+  setBar("st-certs-bar", e.certificates, e.runners);
+  $("st-certs-sub").textContent = `${pct(e.certificates, e.runners)}% VĐV`;
+
+  const b = await api(evPath("/breakdown"));
+  const emptyRow = (cols, text) => el("tr", {}, el("td", { class: "empty-row", colspan: cols, text }));
+  $("ov-dist").replaceChildren(...(b.distances.length ? b.distances.map((d) => {
+    const bar = el("div", { class: "bar lime" }, el("i"));
+    bar.firstChild.style.width = pct(d.received, d.total) + "%";
+    return el("tr", {}, el("td", { class: "strong", text: d.key }), el("td", { class: "num", text: n(d.total) }),
+      el("td", { class: "num", text: n(d.received) }), el("td", {}, bar));
+  }) : [emptyRow(4, "Chưa có dữ liệu")]));
+  const order = (k) => {
+    const i = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "XXXL", "4XL", "5XL"].indexOf(k.toUpperCase());
+    return i < 0 ? 99 : i;
+  };
+  b.sizes.sort((x, y) => order(x.key) - order(y.key) || x.key.localeCompare(y.key));
+  $("ov-size").replaceChildren(...(b.sizes.length ? b.sizes.map((s) => el("tr", {},
+    el("td", { class: "strong", text: s.key }), el("td", { class: "num", text: n(s.total) }),
+    el("td", { class: "num", text: n(s.received) }), el("td", { class: "num", text: n(s.total - s.received) })))
+    : [emptyRow(4, "Chưa có dữ liệu")]));
+  $("ov-recent").replaceChildren(...(b.recent.length ? b.recent.map((r) => el("li", {},
+    el("span", { class: "size", text: r.shirt_size || "—" }),
+    el("span", {}, el("b", { text: r.bib }), " · ", r.full_name),
+    el("time", { text: when(r.at).slice(5) })))
+    : [el("li", { class: "muted", text: "Chưa phát áo cho ai." })]));
+  const s = data.system;
+  $("ov-system").replaceChildren(
+    el("dt", { text: "Tiến trình nhận diện" }), el("dd", { text: `${s.workers} tiến trình` }),
+    el("dt", { text: "Đang chờ xử lý" }), el("dd", { text: `${s.waiting} / ${s.max_queue} yêu cầu` }),
+    el("dt", { text: "Trang chủ (landing)" }), el("dd", { text: s.landing_event || "không đặt" }),
+    el("dt", { text: "Tên miền quản trị" }), el("dd", { text: s.admin_host || "mọi tên miền" }),
+    el("dt", { text: "Khoá ký mã QR" }), el("dd", { text: s.secret_key ? "đã có" : "chưa có (chạy ensure-secret)" }),
+    el("dt", { text: "Cập nhật lúc" }), el("dd", { text: new Date().toLocaleTimeString("vi-VN") }));
+}
+$("ov-refresh").onclick = (e) => busy(e.currentTarget, () => loadOverview(true));
+
+/* ---------- Phát áo ---------- */
+async function loadPickupCounts() {
+  const data = await api("/overview");
+  events = data.events;
+  const e = ev();
+  $("pk-received").textContent = n(e ? e.shirts_received : 0);
+  $("pk-total").textContent = n(e ? e.runners : 0);
+  enter.system = data.system;
+  $("pk-staff-link").textContent = staffUrl();
+  $("pk-staff-link").href = staffUrl();
+}
+
+function renderPickup(r) {
+  pickupCurrent = r;
+  const done = Boolean(r.shirt_received_at);
+  $("pk-result").hidden = false;
+  $("pk-result").classList.toggle("done", done);
+  $("pk-state").textContent = done ? `Đã nhận áo lúc ${when(r.shirt_received_at)}` : "Chưa nhận áo";
+  $("pk-state").className = "tag " + (done ? "ok" : "warn");
+  $("pk-name").textContent = r.full_name;
+  $("pk-r-bib").textContent = r.bib;
+  $("pk-r-bibname").textContent = r.bib_name || "—";
+  $("pk-r-distance").textContent = r.distance || "—";
+  $("pk-r-terms").textContent = r.terms_accepted ? "Đã xác nhận" : "Chưa xác nhận";
+  $("pk-r-size").textContent = r.shirt_size || "—";
+  $("pk-give").hidden = done;
+  $("pk-undo").hidden = !done;
+}
+
+$("pk-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const q = $("pk-bib").value.trim();
+    const data = await api(evPath(`/runners?q=${enc(q)}`));
+    const exact = data.results.find((r) => r.bib.toUpperCase() === q.toUpperCase().replace(/\s/g, ""));
+    if (!exact) throw new Error("Không có VĐV với số BIB này.");
+    renderPickup(exact);
+    $("pk-bib").select();
+  });
+};
+
+async function setPickup(received, button) {
+  await busy(button, async () => {
+    try {
+      renderPickup(await api(evPath(`/runners/${enc(pickupCurrent.bib)}/pickup?received=${received}`), { json: {} }));
+      toast(received ? `Đã phát áo size ${pickupCurrent.shirt_size || ""} cho BIB ${pickupCurrent.bib}.` : "Đã huỷ xác nhận phát áo.");
+    } finally {
+      await loadPickupCounts();
+    }
+  });
+}
+$("pk-give").onclick = (e) => setPickup(true, e.currentTarget);
+$("pk-undo").onclick = (e) => setPickup(false, e.currentTarget);
+
+/* ---------- Vận động viên ---------- */
+async function loadRunners() {
+  if (!slug) return;
+  const params = new URLSearchParams({ q: rn.q, status: rn.status, page: rn.page });
+  const data = await api(evPath(`/runners?${params}`));
+  rn.pages = data.pages;
+  const yes = (ok, a, b) => tag(ok ? a : b, ok ? "ok" : "off");
+  $("rn-body").replaceChildren(...(data.results.length ? data.results.map((r) => el("tr", { onclick: () => openRunner(r) },
+    el("td", { class: "bib", text: r.bib }),
+    el("td", {}, el("div", { class: "strong", text: r.full_name }), r.bib_name ? el("div", { class: "muted small", text: r.bib_name }) : null),
+    el("td", { text: r.distance || "—" }), el("td", { class: "strong", text: r.shirt_size || "—" }), el("td", { text: r.phone }),
+    el("td", {}, r.terms_accepted ? tag("Đã xác nhận", "ok") : tag("Chưa", "warn")),
+    el("td", {}, yes(r.shirt_received_at, "Đã nhận", "Chưa")),
+    el("td", {}, yes(r.has_photo, "Đã gửi", "Chưa")),
+    el("td", {}, yes(r.certificate, "Có", "Chưa"))))
+    : [el("tr", {}, el("td", { class: "empty-row", colspan: 9, text: "Không có VĐV phù hợp." }))]));
+  $("rn-total").textContent = `${n(data.total)} VĐV`;
+  $("rn-page").textContent = `${data.page} / ${data.pages}`;
+  $("rn-prev").disabled = data.page <= 1;
+  $("rn-next").disabled = data.page >= data.pages;
+}
+
+$("rn-filter").onsubmit = (e) => {
+  e.preventDefault();
+  rn.q = $("rn-q").value.trim();
+  rn.status = $("rn-status").value;
+  rn.page = 1;
+  busy(e.submitter, loadRunners);
+};
+$("rn-status").onchange = () => $("rn-filter").requestSubmit();
+$("rn-prev").onclick = () => { rn.page -= 1; busy(null, loadRunners); };
+$("rn-next").onclick = () => { rn.page += 1; busy(null, loadRunners); };
+$("rn-export").onclick = (e) => busy(e.currentTarget, () =>
+  download(evPath(`/runners.csv?${new URLSearchParams({ q: rn.q, status: rn.status })}`), `vdv-${slug}.csv`));
+
+function fillRunner(r) {
+  rn.current = r;
+  $("rd-title").textContent = `BIB ${r.bib} · ${r.full_name}`;
+  $("rd-name").value = r.full_name;
+  $("rd-bibname").value = r.bib_name;
+  $("rd-phone").value = r.phone;
+  $("rd-distance").value = r.distance;
+  $("rd-size").value = r.shirt_size;
+  $("rd-status").replaceChildren(
+    el("dt", { text: "Điều khoản" }), el("dd", { text: r.terms_accepted ? `Đã xác nhận ${when(r.terms_accepted_at)}` : "Chưa xác nhận" }),
+    el("dt", { text: "Đối tượng" }), el("dd", { text: r.category || "—" }),
+    el("dt", { text: "Email" }), el("dd", { text: r.email ? `${r.email}${r.email_sent_at ? ` (đã gửi ${when(r.email_sent_at)})` : " (chưa gửi)"}` : "—" }),
+    el("dt", { text: "Ngày sinh" }), el("dd", { text: r.birth_date || "—" }),
+    el("dt", { text: "CCCD" }), el("dd", { text: r.has_id_number ? "Đã có" : "Chưa có" }),
+    el("dt", { text: "Nhận đồ" }), el("dd", { text: r.shirt_received_at
+      ? when(r.shirt_received_at) + (r.proxy_name ? ` · nhận thay: ${r.proxy_name} (${r.proxy_phone})` : "") : "Chưa nhận" }),
+    el("dt", { text: "Check-in" }), el("dd", { text: r.checked_in_at ? when(r.checked_in_at) : "Chưa" }),
+    el("dt", { text: "Ảnh gửi lên" }), el("dd", { text: r.photo_at ? when(r.photo_at) : "Chưa gửi" }),
+    el("dt", { text: "Chứng nhận" }), el("dd", { text: r.certificate ? "Đã gán" : "Chưa có" }));
+  $("rd-pickup").textContent = r.shirt_received_at ? "Huỷ đã nhận áo" : "Đánh dấu đã nhận áo";
+  $("rd-cert").hidden = !r.certificate;
+}
+
+async function openRunner(r) {
+  fillRunner(r);
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = "";
+  $("rd-photo").hidden = true;
+  $("rd-nophoto").hidden = false;
+  $("rn-dialog").showModal();
+  if (r.has_photo) {
+    try {
+      const response = await api(evPath(`/runners/${enc(r.bib)}/photo`), { raw: true });
+      photoUrl = URL.createObjectURL(await response.blob());
+      $("rd-photo").src = photoUrl;
+      $("rd-photo").hidden = false;
+      $("rd-nophoto").hidden = true;
+    } catch { /* không có ảnh */ }
+  }
+}
+
+$("rn-edit").onsubmit = (e) => {
+  e.preventDefault();
+  busy($("rd-save"), async () => {
+    const body = { full_name: $("rd-name").value, bib_name: $("rd-bibname").value, phone: $("rd-phone").value,
+      distance: $("rd-distance").value, shirt_size: $("rd-size").value };
+    fillRunner(await api(evPath(`/runners/${enc(rn.current.bib)}`), { method: "PATCH", json: body }));
+    toast("Đã lưu thông tin VĐV.");
+    $("rn-dialog").close();
+    await loadRunners();
+  });
+};
+$("rd-pickup").onclick = (e) => busy(e.currentTarget, async () => {
+  const received = !rn.current.shirt_received_at;
+  fillRunner(await api(evPath(`/runners/${enc(rn.current.bib)}/pickup?received=${received}`), { json: {} }));
+  toast(received ? "Đã đánh dấu nhận áo." : "Đã huỷ đánh dấu nhận áo.");
+  await loadRunners();
+});
+$("rd-cert").onclick = (e) => busy(e.currentTarget, () =>
+  download(evPath(`/runners/${enc(rn.current.bib)}/certificate`), `chung-nhan-${rn.current.bib}`));
+
+/* ---------- Nhập dữ liệu ---------- */
+$("im-file").onchange = () => { $("im-name").textContent = $("im-file").files[0]?.name || "Chọn file CSV"; };
+$("im-form").onsubmit = (e) => {
+  e.preventDefault();
+  const file = $("im-file").files[0];
+  if (!file || !slug) return;
+  busy(e.submitter, async () => {
+    const box = $("im-result");
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const s = await api(evPath("/runners/import"), { method: "POST", body: form });
+      box.className = "result-box";
+      box.textContent = `Đã thêm ${n(s.new)} VĐV, cập nhật ${n(s.updated)}.` +
+        (s.not_in_file ? ` ${n(s.not_in_file)} VĐV có trong hệ thống nhưng không có trong file (giữ nguyên).` : "");
+      toast("Đã nhập danh sách VĐV.");
+    } catch (error) {
+      box.className = "result-box err";
+      box.textContent = error.message;
+    }
+    box.hidden = false;
+  });
+};
+
+/* ---------- Ảnh & chứng nhận ---------- */
+function indexCommand(extra = "") {
+  return `.\\.venv\\Scripts\\python.exe manage.py index ${slug}${extra}`;
+}
+async function loadPhotos() {
+  const data = await api("/overview");
+  events = data.events;
+  const e = ev();
+  if (!e) return;
+  $("ph-photos").textContent = n(e.photos);
+  $("ph-last").textContent = e.last_photo_at ? `mới nhất ${when(e.last_photo_at)}` : "chưa có ảnh";
+  $("ph-faces").textContent = n(e.faces);
+  $("ph-bibs").textContent = e.bib_enabled ? n(e.bibs) : "tắt";
+  $("ph-errors").textContent = n(e.errors);
+  $("ph-source").textContent = e.source_dir;
+  $("ph-cmd").textContent = indexCommand(" --watch");
+  const errors = await api(evPath("/errors"));
+  $("ph-err-body").replaceChildren(...(errors.length ? errors.map((x) => el("tr", {},
+    el("td", { class: "strong wrap", text: x.path }), el("td", { class: "muted wrap", text: x.error })))
+    : [el("tr", {}, el("td", { class: "empty-row", colspan: 2, text: "Không có ảnh lỗi." }))]));
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast("Đã chép lệnh."); } catch { toast("Trình duyệt không cho chép, hãy bôi đen và chép tay.", true); }
+}
+$("ph-copy").onclick = () => copy(indexCommand(" --watch"));
+$("ph-retry-copy").onclick = () => copy(indexCommand(" --retry-errors"));
+
+function folderForm(formId, inputId, boxId, path, describe) {
+  $(formId).onsubmit = (e) => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const box = $(boxId);
+      try {
+        const data = await api(evPath(path), { json: { folder: $(inputId).value.trim() } });
+        box.className = "result-box";
+        box.textContent = describe(data);
+        toast("Đã xong.");
+      } catch (error) {
+        box.className = "result-box err";
+        box.textContent = error.message;
+      }
+      box.hidden = false;
+    });
+  };
+}
+folderForm("cert-form", "cert-dir", "cert-result", "/certificates/assign", (s) =>
+  `Đã gán ${n(s.assigned)} chứng nhận. Còn ${n(s.no_certificate)} VĐV chưa có.` +
+  (s.no_runner.length ? ` Không có VĐV cho: ${s.no_runner.join(", ")}` : ""));
+folderForm("exp-form", "exp-dir", "exp-result", "/runner-photos/export", (s) =>
+  `Đã chép ${n(s.count)} ảnh vào ${s.folder} (kèm danh-sach.csv).`);
+
+/* ---------- Sự kiện ---------- */
+let editing = null;
+async function loadEventsPage() {
+  await loadEvents();
+  $("ev-body").replaceChildren(...(events.length ? events.map((e) => el("tr", {},
+    el("td", {}, el("div", { class: "strong", text: e.name }), el("div", { class: "muted small", text: `/${e.slug} · ${KINDS[e.kind] || ""}` })),
+    el("td", {}, tag(e.is_active ? "Đang mở" : "Đã đóng", e.is_active ? "ok" : "off"), e.landing ? " " : null, e.landing ? tag("Trang chủ", "lime") : null),
+    el("td", { class: "num", text: n(e.photos) }), el("td", { class: "num", text: n(e.runners) }),
+    el("td", { text: e.needs_code ? "Có mã" : "Công khai" }),
+    el("td", { class: "actions" },
+      el("button", { type: "button", class: "btn ghost sm", text: "Sửa", onclick: () => openEvent(e) }),
+      el("button", { type: "button", class: "btn ghost sm", text: e.is_active ? "Đóng" : "Mở", onclick: (x) => toggleEvent(e, x.currentTarget) }))))
+    : [el("tr", {}, el("td", { class: "empty-row", colspan: 6, text: "Chưa có sự kiện." }))]));
+}
+
+async function toggleEvent(e, button) {
+  if (e.is_active && !confirmText(`Đóng "${e.name}"? Người dùng sẽ không tìm ảnh, đăng nhập VĐV hay phát áo được nữa.`)) return;
+  await busy(button, async () => {
+    await api(`/events/${enc(e.slug)}`, { method: "PATCH", json: { is_active: !e.is_active } });
+    toast(e.is_active ? "Đã đóng sự kiện." : "Đã mở sự kiện.");
+    await loadEventsPage();
+  });
+}
+
+/* Hỏi xác nhận bằng hộp thoại của trình duyệt cho thao tác ảnh hưởng người dùng. */
+function confirmText(text) {
+  return window.confirm(text);
+}
+
+function openEvent(e) {
+  editing = e || null;
+  $("ev-title").textContent = e ? `Sửa: ${e.name}` : "Tạo sự kiện";
+  $("ev-name").value = e ? e.name : "";
+  $("ev-slug").value = e ? e.slug : "";
+  $("ev-slug").disabled = Boolean(e);
+  $("ev-kind").value = e ? e.kind : "run";
+  $("ev-kind").disabled = Boolean(e);
+  $("ev-source").value = e ? e.source_dir : "";
+  $("ev-source").disabled = Boolean(e);
+  $("ev-code").value = "";
+  $("ev-code-hint").textContent = e ? (e.needs_code ? "(đang có mã; nhập để đổi)" : "(đang công khai; nhập để đặt mã)") : "(bỏ trống = công khai)";
+  $("ev-active").checked = e ? e.is_active : true;
+  $("ev-active").closest("label").hidden = !e;
+  $("ev-bib").checked = e ? e.bib_enabled : true;
+  $("ev-original").checked = e ? e.allow_original : false;
+  $("ev-clear").checked = false;
+  $("ev-clear-wrap").hidden = !(e && e.needs_code);
+  $("ev-dialog").showModal();
+}
+$("ev-new").onclick = () => openEvent(null);
+$("ev-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const code = $("ev-code").value;
+    if (editing) {
+      const body = { name: $("ev-name").value, is_active: $("ev-active").checked, bib_enabled: $("ev-bib").checked,
+        allow_original: $("ev-original").checked };
+      if (code) body.access_code = code;
+      else if ($("ev-clear").checked) body.access_code = "";
+      await api(`/events/${enc(editing.slug)}`, { method: "PATCH", json: body });
+      toast("Đã lưu sự kiện.");
+    } else {
+      const created = await api("/events", { json: { slug: $("ev-slug").value.trim(), name: $("ev-name").value,
+        kind: $("ev-kind").value, source_dir: $("ev-source").value, bib_enabled: $("ev-bib").checked,
+        allow_original: $("ev-original").checked, access_code: code } });
+      slug = created.slug;
+      store("admin:event", slug);
+      toast("Đã tạo sự kiện.");
+    }
+    $("ev-dialog").close();
+    await loadEventsPage();
+  });
+};
+
+/* ---------- Điều khoản & mã phát áo ---------- */
+function staffLink() {
+  return `/staff?e=${enc(slug)}`;
+}
+/** Trang nhân viên nằm cùng tên miền quản trị (run-dashboard), không ở tên miền công khai. */
+const staffUrl = () => location.origin + staffLink();
+/** Trang người dùng nằm ở tên miền công khai (PUBLIC_URL), không phải tên miền quản trị. */
+function publicUrl(path) {
+  const base = (enter.system && enter.system.public_url) || location.origin;
+  return base + path;
+}
+async function loadTerms() {
+  if (!slug) return;
+  const t = await api(evPath("/terms"));
+  $("terms-text").value = t.text || "";
+  $("terms-updated").textContent = t.updated_at ? `Cập nhật ${when(t.updated_at)}` : "Chưa đặt";
+  $("code-state").textContent = t.staff_code ? (t.secret_key ? "Đang bật phát áo bằng QR" : "Đã có mã, nhưng thiếu SECRET_KEY") : "Chưa đặt mã";
+  $("code-state").className = "tag " + (t.staff_code && t.secret_key ? "ok" : "warn");
+  $("code-link").textContent = staffUrl();
+  $("code-link").href = staffUrl();
+}
+$("terms-form").onsubmit = (e) => {
+  e.preventDefault();
+  if (!confirmText("Lưu điều khoản mới? Mọi VĐV đã xác nhận bản cũ sẽ phải xác nhận lại.")) return;
+  busy(e.submitter, async () => {
+    await api(evPath("/terms"), { method: "PUT", json: { text: $("terms-text").value } });
+    toast("Đã lưu điều khoản.");
+    await loadTerms();
+  });
+};
+$("code-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    await api(evPath("/staff-code"), { method: "PUT", json: { code: $("code-new").value } });
+    $("code-new").value = "";
+    toast("Đã đặt mã nhân viên.");
+    await loadTerms();
+  });
+};
+
+/* ---------- Tài khoản admin ---------- */
+let pwTarget = null;
+async function loadRoles() {
+  const data = await api("/roles");
+  roles = data.roles;
+  catalog = data.permissions;
+  const keep = $("ad-role").value;
+  $("ad-role").replaceChildren(...roles.map((r) => el("option", { value: r.id, text: r.name })));
+  const viewer = roles.find((r) => r.name === "Chỉ xem");
+  $("ad-role").value = roles.some((r) => String(r.id) === keep) ? keep : String((viewer || roles[roles.length - 1]).id);
+}
+
+function rolePicker(a) {
+  const select = el("select", { class: "role-pick", "aria-label": `Vai trò của ${a.username}` },
+    ...roles.map((r) => el("option", { value: r.id, text: r.name })));
+  select.value = String(a.role_id);
+  select.onchange = () => busy(select, async () => {
+    const role = roles.find((r) => String(r.id) === select.value);
+    try {
+      await api(`/admins/${a.id}`, { method: "PATCH", json: { role_id: Number(select.value) } });
+      toast(`Đã đổi vai trò của ${a.username} thành ${role.name}.`);
+      if (a.id === me.id) { me = await api("/me"); applyPermissions(); if (!canView(view)) go("overview"); }
+    } finally {
+      if (canView("admins")) await loadAdmins();
+    }
+  });
+  return select;
+}
+
+async function loadAdmins() {
+  const [list] = await Promise.all([api("/admins"), loadRoles()]);
+  $("ad-body").replaceChildren(...list.map((a) => el("tr", {},
+    el("td", { class: "strong", text: a.username + (me && a.id === me.id ? " (bạn)" : "") }),
+    el("td", { text: a.full_name || "—" }),
+    el("td", {}, rolePicker(a)),
+    el("td", {}, a.pending_setup ? tag("Chờ đặt mật khẩu", "warn")
+      : tag(a.is_active ? "Hoạt động" : "Đã khoá", a.is_active ? "ok" : "err")),
+    el("td", { class: "muted", text: when(a.last_login_at) || "chưa đăng nhập" }),
+    el("td", { class: "actions" },
+      el("button", { type: "button", class: "btn ghost sm", text: "Đặt mật khẩu", onclick: () => openPassword(a) }),
+      me && a.id === me.id ? null : el("button", { type: "button", class: a.is_active ? "btn danger sm" : "btn ghost sm",
+        text: a.is_active ? "Khoá" : "Mở khoá", onclick: (x) => toggleAdmin(a, x.currentTarget) })))));
+}
+async function toggleAdmin(a, button) {
+  if (a.is_active && !confirmText(`Khoá tài khoản "${a.username}"? Tài khoản này bị đăng xuất ngay.`)) return;
+  await busy(button, async () => {
+    await api(`/admins/${a.id}`, { method: "PATCH", json: { is_active: !a.is_active } });
+    toast(a.is_active ? "Đã khoá tài khoản." : "Đã mở khoá tài khoản.");
+    await loadAdmins();
+  });
+}
+$("ad-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    await api("/admins", { json: { username: $("ad-user").value.trim(), full_name: $("ad-name").value,
+      password: $("ad-pass").value, role_id: Number($("ad-role").value) } });
+    $("ad-user").value = $("ad-name").value = $("ad-pass").value = "";
+    toast("Đã tạo tài khoản.");
+    await loadAdmins();
+  });
+};
+function openPassword(a) {
+  pwTarget = a;
+  $("pw-title").textContent = a.id === me.id ? "Đổi mật khẩu của bạn" : `Đặt mật khẩu cho ${a.username}`;
+  $("pw-form").reset();
+  $("pw-dialog").showModal();
+}
+$("change-pass").onclick = () => { $("user-pop").hidden = true; openPassword(me); };
+$("pw-form").onsubmit = (e) => {
+  e.preventDefault();
+  if ($("pw-new").value !== $("pw-again").value) { toast("Hai lần nhập mật khẩu không khớp.", true); return; }
+  busy(e.submitter, async () => {
+    await api(`/admins/${pwTarget.id}`, { method: "PATCH", json: { password: $("pw-new").value } });
+    $("pw-dialog").close();
+    toast(pwTarget.id === me.id ? "Đã đổi mật khẩu." : `Đã đặt mật khẩu mới cho ${pwTarget.username}; tài khoản đó phải đăng nhập lại.`);
+    if (view === "admins") await loadAdmins();
+  });
+};
+
+/* ---------- Nhật ký ---------- */
+function logParams() {
+  return new URLSearchParams({ q: $("lg-q").value.trim(), username: $("lg-user").value,
+    since: $("lg-since").value, until: $("lg-until").value });
+}
+async function loadLogs() {
+  const params = logParams();
+  params.set("page", lg.page);
+  const data = await api(`/logs?${params}`);
+  lg.pages = data.pages;
+  const keep = $("lg-user").value;
+  $("lg-user").replaceChildren(el("option", { value: "", text: "Mọi tài khoản" }),
+    ...data.usernames.map((u) => el("option", { value: u, text: u })));
+  $("lg-user").value = keep;
+  $("lg-body").replaceChildren(...(data.results.length ? data.results.map((r) => el("tr", {},
+    el("td", { class: "muted", text: when(r.at) }), el("td", { class: "strong", text: r.username }),
+    el("td", { text: r.action }), el("td", { class: "muted wrap", text: r.detail })))
+    : [el("tr", {}, el("td", { class: "empty-row", colspan: 4, text: "Không có thao tác nào khớp bộ lọc." }))]));
+  $("lg-total").textContent = `${n(data.total)} dòng`;
+  $("lg-page").textContent = `Trang ${data.page}/${data.pages}`;
+  $("lg-prev").disabled = data.page <= 1;
+  $("lg-next").disabled = data.page >= data.pages;
+}
+$("lg-filter").onsubmit = (e) => { e.preventDefault(); lg.page = 1; busy(e.submitter, loadLogs); };
+$("lg-prev").onclick = () => { lg.page = Math.max(1, lg.page - 1); busy(null, loadLogs); };
+$("lg-next").onclick = () => { lg.page = Math.min(lg.pages, lg.page + 1); busy(null, loadLogs); };
+$("lg-export").onclick = (e) => busy(e.currentTarget, () => download(`/logs.csv?${logParams()}`, "nhat-ky.csv"));
+
+/* ---------- Landing & chức năng ---------- */
+async function loadFeatures() {
+  if (!slug) return;
+  const data = await api(evPath("/features"));
+  const e = ev();
+  $("ft-open").href = publicUrl(e && e.landing ? "/" : `/?e=${enc(slug)}`);
+  for (const [box, group] of [["ft-function", "function"], ["ft-landing", "landing"]]) {
+    $(box).replaceChildren(...data.catalog.filter((f) => f.group === group).map((f) => {
+      const input = el("input", { type: "checkbox", role: "switch", "aria-label": f.name });
+      input.checked = data.values[f.key];
+      input.onchange = () => toggleFeature(f, input);
+      return el("label", { class: "toggle" },
+        el("b", {}, f.name, " ", tag(input.checked ? "Đang bật" : "Đang tắt", input.checked ? "ok" : "off")),
+        el("small", { text: f.description }),
+        el("span", { class: "switch" }, input, el("i")));
+    }));
+  }
+}
+async function toggleFeature(f, input) {
+  const on = input.checked;
+  if (!on && f.group === "function" && !confirmText(`Tạm đóng "${f.name}"? Người dùng sẽ không thấy và không dùng được chức năng này cho tới khi bật lại.`)) {
+    input.checked = true;
+    return;
+  }
+  await busy(input, async () => {
+    try {
+      await api(evPath("/features"), { method: "PUT", json: { [f.key]: on } });
+      toast(`${on ? "Đã bật" : "Đã tắt"} ${f.name}.`);
+    } finally {
+      await loadFeatures();
+    }
+  });
+}
+
+/* ---------- Phân quyền (ma trận) ---------- */
+async function loadMatrix() {
+  await loadRoles();
+  matrix = Object.fromEntries(roles.map((r) => [r.id, new Set(r.permissions)]));
+  renderMatrix();
+}
+function matrixDirty() {
+  return roles.some((r) => !r.is_system && (matrix[r.id].size !== r.permissions.length
+    || r.permissions.some((p) => !matrix[r.id].has(p))));
+}
+function renderMatrix() {
+  $("rl-head").replaceChildren(el("tr", {}, el("th", { text: "Quyền" }), ...roles.map((r) => el("th", {},
+    el("span", { class: "role-name", text: r.name }),
+    el("span", { class: "role-meta", text: `${n(r.members)} người dùng` }),
+    r.is_system ? tag("Hệ thống", "lime") : el("button", { type: "button", class: "btn ghost sm", text: "Sửa", onclick: () => openRole(r) })))));
+  const rows = [];
+  let group = "";
+  for (const p of catalog) {
+    if (p.group !== group) {
+      group = p.group;
+      rows.push(el("tr", { class: "group-row" }, el("td", { colspan: roles.length + 1, text: group })));
+    }
+    rows.push(el("tr", {}, el("td", { text: p.name }), ...roles.map((r) => {
+      const box = el("input", { type: "checkbox", "aria-label": `${r.name}: ${p.name}` });
+      box.checked = matrix[r.id].has(p.key);
+      box.disabled = r.is_system;
+      const cell = el("td", {}, box);
+      cell.classList.toggle("changed", !r.is_system && box.checked !== r.permissions.includes(p.key));
+      box.onchange = () => {
+        if (box.checked) matrix[r.id].add(p.key); else matrix[r.id].delete(p.key);
+        cell.classList.toggle("changed", box.checked !== r.permissions.includes(p.key));
+        $("rl-save").disabled = !matrixDirty();
+      };
+      return cell;
+    })));
+  }
+  $("rl-body").replaceChildren(...rows);
+  $("rl-save").disabled = !matrixDirty();
+}
+$("rl-save").onclick = (e) => busy(e.currentTarget, async () => {
+  const changed = roles.filter((r) => !r.is_system && (matrix[r.id].size !== r.permissions.length
+    || r.permissions.some((p) => !matrix[r.id].has(p))));
+  try {
+    for (const r of changed) {
+      await api(`/roles/${r.id}`, { method: "PUT", json: { name: r.name, description: r.description, permissions: [...matrix[r.id]] } });
+    }
+    toast(`Đã lưu quyền của ${changed.length} vai trò.`);
+  } finally {
+    me = await api("/me");
+    applyPermissions();
+    if (canView("roles")) await loadMatrix(); else go("overview");
+  }
+});
+
+let roleEditing = null;
+function openRole(r) {
+  roleEditing = r || null;
+  $("rl-title").textContent = r ? `Sửa vai trò: ${r.name}` : "Thêm vai trò";
+  $("rl-name").value = r ? r.name : "";
+  $("rl-desc").value = r ? r.description : "";
+  $("rl-delete").hidden = !r;
+  $("rl-dialog").showModal();
+}
+$("rl-new").onclick = () => openRole(null);
+$("rl-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const body = { name: $("rl-name").value.trim(), description: $("rl-desc").value.trim() };
+    if (roleEditing) {
+      await api(`/roles/${roleEditing.id}`, { method: "PUT", json: { ...body, permissions: [...matrix[roleEditing.id]] } });
+      toast("Đã lưu vai trò.");
+    } else {
+      await api("/roles", { json: { ...body, permissions: [] } });
+      toast("Đã thêm vai trò. Tick quyền cho vai trò trong ma trận rồi bấm Lưu.");
+    }
+    $("rl-dialog").close();
+    await loadMatrix();
+  });
+};
+$("rl-delete").onclick = (e) => {
+  if (!roleEditing || !confirmText(`Xoá vai trò "${roleEditing.name}"?`)) return;
+  busy(e.currentTarget, async () => {
+    await api(`/roles/${roleEditing.id}`, { method: "DELETE" });
+    $("rl-dialog").close();
+    toast("Đã xoá vai trò.");
+    await loadMatrix();
+  });
+};
+
+const LOADERS = {
+  overview: loadOverview,
+  pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
+  runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: loadTerms,
+  admins: loadAdmins, roles: loadMatrix, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
+  import: async () => { $("im-result").hidden = true; },
+};
+
+/* ---------- Đặt mật khẩu lần đầu (link #setup=<mã> do manage.py add-admin --link tạo) ---------- */
+let setupToken = "";
+for (const b of document.querySelectorAll("[data-eye]")) {
+  b.onclick = () => { const i = $(b.dataset.eye); i.type = i.type === "password" ? "text" : "password"; };
+}
+$("setup-form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("setup-error").textContent = "";
+  if ($("setup-pass").value !== $("setup-again").value) { $("setup-error").textContent = "Hai lần nhập không khớp."; return; }
+  const button = $("setup-form").querySelector("button:not([type])");
+  button.disabled = true;
+  try {
+    const data = await api("/setup", { json: { token: setupToken, password: $("setup-pass").value } });
+    session = data.session;
+    store("admin:session", session, true);
+    $("setup-form").reset();
+    $("setup-form").hidden = true;
+    $("login-form").hidden = false;
+    history.replaceState(null, "", "/admin");
+    toast("Đã đặt mật khẩu. Chào mừng bạn!");
+    await enter(data.admin);
+  } catch (error) {
+    $("setup-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
+/* ---------- Khởi động ---------- */
+(async () => {
+  const setup = /^#setup=([\w-]{10,64})$/.exec(location.hash);
+  if (setup) {
+    setupToken = setup[1];
+    history.replaceState(null, "", "/admin");   // không để mã trong thanh địa chỉ / lịch sử
+    $("login-form").hidden = true;
+    $("setup-form").hidden = false;
+    $("login-screen").hidden = false;
+    $("app").hidden = true;
+    setTimeout(() => $("setup-pass").focus(), 50);
+    return;
+  }
+  session = stored("admin:session");
+  if (!session) { showLogin(); return; }
+  try {
+    await enter(await api("/me"));
+  } catch {
+    signOut(false);
+  }
+})();

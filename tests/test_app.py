@@ -1,0 +1,697 @@
+"""Chạy: .venv\\Scripts\\python.exe -m pytest -q
+
+Mặc định dùng SQLite tạm. Đặt TEST_DB_URL để chạy trên một MySQL trống (test sẽ XOÁ bảng sau khi chạy).
+Phần cần ảnh mặt thật: đặt TEST_FACES_DIR chứa obama.jpg, obama2.jpg, biden.jpg, two_people.jpg
+(thư mục examples của github.com/ageitgey/face_recognition).
+"""
+import asyncio
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+TMP = Path(tempfile.mkdtemp(prefix="album-test-"))
+os.environ["DB_URL"] = os.environ.get("TEST_DB_URL") or f"sqlite:///{(TMP / 'test.db').as_posix()}"
+os.environ["MEDIA_DIR"] = str(TMP / "media")
+os.environ["SECRET_KEY"] = "khoa-chi-dung-cho-test"
+os.environ["UPLOAD_DIR"] = str(TMP / "uploads")
+os.environ["CERT_DIR"] = str(TMP / "certs")
+os.environ["WORKERS"] = "1"
+# không để cấu hình của máy chủ thật trong .env ảnh hưởng tới test
+os.environ["LANDING_EVENT"] = ""
+os.environ["ADMIN_HOST"] = ""
+os.environ["PUBLIC_URL"] = ""
+os.environ["MATCH_THRESHOLD"] = "0.58"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import db as database  # noqa: E402
+from app import vision  # noqa: E402
+from app.db import Event, Face, Photo  # noqa: E402
+from app.indexer import index_event  # noqa: E402
+from app.limits import Busy, Gate, RateLimiter, SessionStore  # noqa: E402
+from app.main import app  # noqa: E402
+from app.matcher import FaceIndex, _distinct  # noqa: E402
+from app.runners import (RunnerDataError, assign_certificates, export_photos, import_runners,  # noqa: E402
+                         normalize_id_number, parse_birth_date, set_staff_code, set_terms)
+from app.security import hash_code, verify_code  # noqa: E402
+
+FACES = Path(os.environ.get("TEST_FACES_DIR", "__none__"))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def schema():
+    database.Base.metadata.drop_all(database.engine)
+    database.init_db()
+    yield
+    database.Base.metadata.drop_all(database.engine)
+    database.engine.dispose()
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
+def client(schema):
+    with TestClient(app) as c:
+        yield c
+
+
+def add_event(slug, source, **kw):
+    with database.SessionLocal.begin() as db:
+        db.add(Event(slug=slug, name=slug, source_dir=str(source), **kw))
+
+
+def jpeg(img):
+    return vision.to_jpeg(img)
+
+
+def bib_image(text="1234"):
+    img = np.full((600, 800, 3), 255, np.uint8)
+    cv2.putText(img, text, (180, 350), cv2.FONT_HERSHEY_SIMPLEX, 6, (0, 0, 0), 14, cv2.LINE_AA)
+    return img
+
+
+def test_distinct_faces():
+    assert _distinct({0: {1: 0.1}, 1: {2: 0.1}})
+    assert _distinct({0: {1: 0.1, 2: 0.2}, 1: {1: 0.1}})
+    assert not _distinct({0: {1: 0.1}, 1: {1: 0.2}})
+
+
+def test_gate_rejects_when_full():
+    async def scenario():
+        gate = Gate(workers=1, max_queue=0, timeout=1)
+        async with gate:
+            with pytest.raises(Busy):
+                async with gate:
+                    pass
+        async with gate:  # nhả chỗ xong thì nhận tiếp
+            pass
+        gate = Gate(workers=1, max_queue=5, timeout=0.05)
+        async with gate:
+            with pytest.raises(Busy):
+                async with gate:
+                    pass
+        assert gate.waiting == 0
+
+    asyncio.run(scenario())
+
+
+def test_rate_limit_and_sessions():
+    limiter = RateLimiter(2)
+    assert limiter.retry_after("a") == 0 and limiter.retry_after("a") == 0
+    assert limiter.retry_after("a") > 0 and limiter.retry_after("b") == 0
+    store = SessionStore(ttl=100, max_items=2)
+    first, _, third = store.put(1), store.put(2), store.put(3)
+    assert store.get(first) is None and store.get(third) == 3
+    assert SessionStore(ttl=-1, max_items=2).get("x") is None
+
+
+def test_access_code():
+    stored = hash_code("bí mật")
+    assert verify_code("bí mật", stored) and not verify_code("sai", stored)
+
+
+def test_bad_images_rejected():
+    with pytest.raises(vision.BadImage):
+        vision.decode(b"not an image")
+    with pytest.raises(vision.BadImage):
+        vision.decode(jpeg(np.zeros((100, 100, 3), np.uint8)), max_pixels=50)
+
+
+def test_both_engines_must_agree():
+    add_event("old", TMP)
+    unit, other = np.zeros(128, np.float32), np.zeros(128, np.float32)
+    unit[0], other[1] = 1, 1
+    dlib = np.full(128, 0.05, np.float32)
+    query = np.concatenate([unit, dlib]).tobytes()
+    faces = {
+        "both": np.concatenate([unit, dlib]).tobytes(),                 # cả hai đồng ý: khớp
+        "sface-only": np.concatenate([unit, dlib + 0.1]).tobytes(),     # dlib cách ~1.13: không khớp
+        "dlib-only": np.concatenate([other, dlib]).tobytes(),           # SFace cosine 0: không khớp
+        "old-sface": unit.tobytes(),                                    # dữ liệu cũ chỉ có SFace
+        "old-dlib": np.concatenate([unit * 1.4, dlib]).tobytes(),       # phần đầu không phải vector SFace
+    }
+    with database.SessionLocal.begin() as db:
+        event_id = db.query(Event).filter_by(slug="old").one().id
+        for n, (name, encoding) in enumerate(faces.items()):
+            photo = Photo(event_id=event_id, rel_path=f"{n}.jpg", path_hash=str(n), file_size=1,
+                          mtime_ns=1, token=f"old-{name}")
+            db.add(photo)
+            db.flush()
+            db.add(Face(event_id=event_id, photo_id=photo.id, encoding=encoding))
+        expected = db.query(Photo).filter_by(token="old-both").one().id
+    found = FaceIndex(database.SessionLocal).search(event_id, [query], 0.58, 0.5)
+    assert [r[0] for r in found] == [expected]
+    assert found[0][1] == pytest.approx(1.0)
+
+
+def test_bib_index_and_search(client):
+    source = TMP / "run"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(jpeg(bib_image()))
+    (source / "hỏng.jpg").write_bytes(b"broken")
+    add_event("run", source, bib_enabled=True, kind="run")
+    stats = index_event("run")
+    assert (stats["new"], stats["errors"]) == (1, 1)
+    assert not any(index_event("run").values())  # chạy lại không xử lý trùng
+    again = index_event("run", reindex=True)
+    assert (again["new"], again["errors"]) == (1, 1)
+
+    found = client.get("/api/events/run/bib/1234").json()
+    assert found["total"] == 1
+    assert client.get(found["results"][0]["thumb"]).headers["cache-control"].endswith("immutable")
+    assert client.get("/api/events/run/bib/9999").json()["total"] == 0
+
+    upload = client.post("/api/events/run/detect", data={"consent": "true"},
+                         files={"file": ("a.jpg", jpeg(bib_image()))}).json()
+    assert "1234" in upload["bibs"] and upload["faces"] == []
+
+    (source / "a.jpg").unlink()
+    assert index_event("run")["removed"] == 1
+    assert client.get("/api/events/run/bib/1234").json()["total"] == 0
+    assert client.get(found["results"][0]["thumb"]).status_code == 404
+
+
+def test_upload_guards(client):
+    add_event("locked", TMP, access_code_hash=hash_code("abc123"))
+    files = {"file": ("a.jpg", jpeg(np.zeros((50, 50, 3), np.uint8)))}
+    url = "/api/events/locked/detect"
+    assert client.post(url, files=files, data={"consent": "true"}).status_code == 403
+    ok = {"X-Access-Code": "abc123"}
+    assert client.post(url, files=files, headers=ok).status_code == 400  # thiếu đồng ý
+    assert client.post(url, files=files, headers=ok, data={"consent": "true"}).status_code == 200
+    assert client.post(url, headers=ok, data={"consent": "true"},
+                       files={"file": ("a.jpg", b"junk")}).status_code == 400
+    assert client.post(url, headers=ok, data={"consent": "true"},
+                       files={"file": ("a.jpg", b"0" * (7 * 1024 * 1024))}).status_code == 413
+    chunked = client.post(url, headers=ok, content=(b"0" * 1024 * 1024 for _ in range(8)))
+    assert chunked.status_code == 413
+    assert client.post("/api/events/locked/search", headers=ok,
+                       json={"session": "nope", "faces": [0]}).status_code == 410
+    assert client.get("/api/events/locked/photos/abc/original").status_code == 404
+    assert client.get("/media/../.env").status_code == 404
+
+
+def test_runner_import_rejects_bad_files():
+    add_event("bad-csv", TMP)
+    with pytest.raises(RunnerDataError, match="Thiếu cột"):
+        import_runners("bad-csv", "Tên,Tuổi\nA,20\n".encode())
+    with pytest.raises(RunnerDataError, match="trùng"):
+        import_runners("bad-csv", "Số BIB,Họ tên,SĐT\n1,A,0901111111\n1,B,0902222222\n".encode())
+    with pytest.raises(RunnerDataError, match="UTF-8"):
+        import_runners("bad-csv", "Bib,Ho ten,SDT\n1,Ánh,0901111111\n".encode("cp1252"))  # file ANSI cũ
+
+
+def test_id_number_and_birth_date_parsing():
+    assert normalize_id_number("079 203 001 234") == "079203001234"
+    assert normalize_id_number("79203001234") == "079203001234"  # Excel làm mất số 0 ở đầu
+    assert normalize_id_number("12345") == ""
+    for text in ("31/12/2000", "31-12-2000", "31.12.2000", "2000-12-31", "2000-12-31 00:00:00", "31122000"):
+        assert str(parse_birth_date(text)) == "2000-12-31", text
+    assert str(parse_birth_date("1/2/1999")) == "1999-02-01"  # ngày/tháng/năm
+    for text in ("31/02/2000", "2000", "", "12/31/2000", "01/01/1800"):
+        assert parse_birth_date(text) is None, text
+
+
+def test_runner_portal(client):
+    add_event("marathon", TMP, kind="run")
+    csv_v1 = ("﻿Số BIB;Họ và tên;Tên BIB;Cự ly;Size áo;Số điện thoại;Số CCCD;Ngày sinh;Email;Đối tượng\n"
+              "1234;Nguyễn Văn A;ANH A;21km;L;0901 234 567;079203001234;31/12/2000;A@Example.com;Sinh viên\n"
+              "a0099;Trần Thị B;;5km;S;+84912345678;;1/2/1990;;Khách lẻ\n"
+              "a0100;Trần Văn C;;5km;M;0912345678;;1/2/1990;;Khách lẻ\n").encode()
+    assert import_runners("marathon", csv_v1) == {"new": 3, "updated": 0, "not_in_file": 0}
+    url = "/api/events/marathon/runner"
+
+    def login(**body):
+        return client.post(f"{url}/login", json=body)
+
+    assert login(id_number="079203009999").status_code == 403
+    assert login(id_number="123").status_code == 400
+    assert login(phone="0901234567").status_code == 400  # thiếu ngày sinh
+    assert login(phone="0901234567", birth_date="01/01/2000").status_code == 403
+    assert login(phone="0909999999", birth_date="31/12/2000").status_code == 403
+    by_phone = login(phone="0901-234-567", birth_date="2000-12-31")
+    assert by_phone.status_code == 200 and by_phone.json()["runner"]["bib"] == "1234"
+    # 2 VĐV cùng SĐT và ngày sinh: không đoán, báo liên hệ BTC
+    assert login(phone="912345678", birth_date="01/02/1990").status_code == 409
+    ok = login(id_number="79203001234")  # Excel làm mất số 0 ở đầu
+    assert ok.status_code == 200
+    assert ok.json()["runner"]["category"] == "Sinh viên"
+    me = ok.json()["runner"]
+    assert (me["full_name"], me["bib_name"], me["distance"], me["shirt_size"]) == ("Nguyễn Văn A", "ANH A", "21km", "L")
+    assert me["photo_at"] is None and me["certificate"] is None
+    auth = {"X-Runner-Session": ok.json()["session"]}
+    assert client.get(f"{url}/me").status_code == 401
+    assert client.get("/api/events/run/runner/me", headers=auth).status_code in (401, 404)  # phiên của sự kiện khác
+
+    # gửi ảnh: được nén lại thành JPEG, gửi lại thì thay ảnh cũ
+    assert client.get(f"{url}/photo", headers=auth).status_code == 404
+    assert client.post(f"{url}/photo", headers=auth, files={"file": ("x.jpg", b"junk")}).status_code == 400
+    up = client.post(f"{url}/photo", headers=auth, files={"file": ("x.png", vision.to_jpeg(bib_image()))})
+    assert up.status_code == 200 and up.json()["photo_at"]
+    first = list((TMP / "uploads").rglob("*.jpg"))
+    assert len(first) == 1
+    client.post(f"{url}/photo", headers=auth, files={"file": ("x.jpg", vision.to_jpeg(bib_image("77")))})
+    second = list((TMP / "uploads").rglob("*.jpg"))
+    assert len(second) == 1 and second != first
+    photo = client.get(f"{url}/photo", headers=auth)
+    assert photo.status_code == 200 and photo.content[:2] == b"\xff\xd8"
+
+    # cập nhật danh sách: đổi size áo, giữ nguyên ảnh đã gửi
+    csv_v2 = "Số BIB,Họ tên,Số điện thoại,Size áo\n1234,Nguyễn Văn A,0901234567,XL\n".encode()
+    assert import_runners("marathon", csv_v2) == {"new": 0, "updated": 1, "not_in_file": 2}
+    me = client.get(f"{url}/me", headers=auth).json()
+    assert me["shirt_size"] == "XL" and me["photo_at"]
+    # file không có cột CCCD/ngày sinh thì giữ nguyên thông tin cũ
+    assert login(id_number="079203001234").status_code == 200
+    with pytest.raises(RunnerDataError, match="CCCD"):
+        import_runners("marathon", "Số BIB,Họ tên,SĐT,CCCD\n1234,A,0901234567,12ab\n".encode())
+    with pytest.raises(RunnerDataError, match="ngày sinh"):
+        import_runners("marathon", "Số BIB,Họ tên,SĐT,Ngày sinh\n1234,A,0901234567,30/02/2000\n".encode())
+
+    # xuất ảnh để làm chứng nhận, rồi gán chứng nhận theo số BIB
+    out = TMP / "export"
+    assert export_photos("marathon", out) == 1 and (out / "1234.jpg").is_file()
+    certs = TMP / "made-certs"
+    certs.mkdir()
+    (certs / "1234.pdf").write_bytes(b"%PDF-1.4 v1")
+    (certs / "5555.pdf").write_bytes(b"%PDF-1.4 ?")
+    stats = assign_certificates("marathon", certs)
+    assert stats == {"assigned": 1, "no_runner": ["5555.pdf"], "no_certificate": 2}
+    link = client.get(f"{url}/me", headers=auth).json()["certificate"]
+    got = client.get(link)
+    assert got.status_code == 200 and got.content == b"%PDF-1.4 v1"
+    assert "chung-nhan-1234.pdf" in got.headers["content-disposition"]
+
+    (certs / "1234.pdf").write_bytes(b"%PDF-1.4 v2")  # làm lại chứng nhận: link cũ hết hiệu lực
+    assign_certificates("marathon", certs)
+    assert client.get(link).status_code == 404
+    assert client.get(client.get(f"{url}/me", headers=auth).json()["certificate"]).content == b"%PDF-1.4 v2"
+    assert len(list((TMP / "certs").rglob("*.pdf"))) == 1
+
+
+def test_terms_qr_and_shirt_pickup(client):
+    add_event("pickup", TMP, kind="run")
+    import_runners("pickup", ("Số BIB,Họ tên,SĐT,Size áo,Ngày sinh\n501,Lê C,0911111111,M,05/06/2001\n"
+                              "502,Phạm D,0922222222,S,\n").encode())
+    runner_url, staff_url = "/api/events/pickup/runner", "/api/events/pickup/staff"
+    auth = {"X-Runner-Session": client.post(f"{runner_url}/login", json={"phone": "0911111111",
+                                                                         "birth_date": "5/6/2001"}).json()["session"]}
+
+    # chưa bật điều khoản và phát áo
+    me = client.get(f"{runner_url}/me", headers=auth).json()
+    assert (me["has_terms"], me["terms_accepted"], me["pickup_enabled"]) == (False, True, False)
+    assert client.get(f"{runner_url}/qr", headers=auth).status_code == 404
+    assert client.post(f"{staff_url}/login", json={"code": "x"}).status_code == 404
+
+    set_terms("pickup", "1. Tôi tự chịu trách nhiệm về sức khoẻ.\n2. Tuân thủ hướng dẫn của BTC.")
+    with pytest.raises(RunnerDataError):
+        set_staff_code("pickup", "123")
+    set_staff_code("pickup", "quay-ao-1")
+    listed = {e["slug"]: e for e in client.get("/api/events").json()}["pickup"]
+    assert (listed["runners"], listed["terms"], listed["pickup"]) == (True, True, True)
+
+    # phải xác nhận điều khoản mới có mã QR
+    assert client.get(f"{runner_url}/terms", headers=auth).json()["accepted"] is False
+    assert client.get(f"{runner_url}/qr", headers=auth).status_code == 409
+    assert client.post(f"{runner_url}/terms/accept", headers=auth).json()["terms_accepted"] is True
+    qr = client.get(f"{runner_url}/qr", headers=auth)
+    assert qr.status_code == 200 and qr.headers["content-type"].startswith("image/svg+xml")
+
+    # đọc lại mã QR như camera điện thoại: là đường dẫn tới trang nhân viên
+    svg = qr.text
+    size = int(svg.split('width="')[1].split('"')[0])
+    img = np.full((size, size), 255, np.uint8)
+    for x, y in re.findall(r"M(\d+),(\d+)h", svg):
+        img[int(y):int(y) + 8, int(x):int(x) + 8] = 0
+    link = cv2.QRCodeDetector().detectAndDecode(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))[0]
+    assert link.startswith("http://testserver/staff?e=pickup&t=")
+    token = link.split("t=")[1]
+
+    # nhân viên
+    assert client.post(f"{staff_url}/login", json={"code": "sai-ma-roi"}).status_code == 403
+    assert client.get(f"{staff_url}/stats").status_code == 401
+    staff = {"X-Staff-Session": client.post(f"{staff_url}/login", json={"code": "quay-ao-1"}).json()["session"]}
+    assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 0}
+    found = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()
+    assert (found["bib"], found["shirt_size"], found["terms_accepted"]) == ("501", "M", True)
+    fake = token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB")
+    assert client.get(f"{staff_url}/runner", params={"t": fake}, headers=staff).status_code == 404
+    other = client.get(f"{staff_url}/runner", params={"bib": "502"}, headers=staff).json()
+    assert other["terms_accepted"] is False and other["token"] != token
+
+    # nhận thay: cần đủ họ tên và SĐT người nhận
+    half = client.post(f"{staff_url}/pickup", json={"token": token, "proxy_name": "Lê Mẹ"}, headers=staff)
+    assert half.status_code == 400
+    given = client.post(f"{staff_url}/pickup", headers=staff,
+                        json={"token": token, "proxy_name": " Lê  Mẹ ", "proxy_phone": "0988 777 666"}).json()
+    assert given["shirt_received_at"] and (given["proxy_name"], given["proxy_phone"]) == ("Lê Mẹ", "0988777666")
+    again = client.post(f"{staff_url}/pickup", json={"token": token}, headers=staff)
+    assert again.status_code == 409 and "đã nhận đồ" in again.json()["detail"]
+    assert client.get(f"{staff_url}/stats", headers=staff).json()["received"] == 1
+    me = client.get(f"{runner_url}/me", headers=auth).json()
+    assert me["shirt_received_at"] and me["proxy_name"] == "Lê Mẹ"
+    undone = client.post(f"{staff_url}/undo", json={"token": token}, headers=staff).json()
+    assert undone["shirt_received_at"] is None and undone["proxy_name"] == ""
+
+    # check-in chạy, tách riêng với nhận đồ
+    assert client.post(f"{staff_url}/checkin", json={"token": token}).status_code == 401
+    assert client.post(f"{staff_url}/checkin", json={"token": token}, headers=staff).json()["checked_in_at"]
+    assert client.post(f"{staff_url}/checkin", json={"token": token}, headers=staff).status_code == 409
+    assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 1}
+    assert client.get(f"{runner_url}/me", headers=auth).json()["checked_in_at"]
+    assert client.post(f"{staff_url}/checkin/undo", json={"token": token},
+                       headers=staff).json()["checked_in_at"] is None
+
+    # sửa điều khoản thì VĐV phải xác nhận lại
+    set_terms("pickup", "Bản điều khoản mới.")
+    assert client.get(f"{runner_url}/me", headers=auth).json()["terms_accepted"] is False
+    for page in ("/staff?e=pickup", "/runner?e=pickup", "/static/staff.js"):
+        assert client.get(page).status_code == 200
+
+
+def test_runner_emails(client, monkeypatch, tmp_path):
+    from app import mailer
+    from app.config import settings
+
+    add_event("mail", TMP, kind="run")
+    import_runners("mail", ("Số BIB,Họ tên,Tên BIB,Cự ly,SĐT,Email,Đối tượng\n"
+                            "11,Võ G,GIA,3 km,0901000011,g@example.com,Giảng viên\n"
+                            "12,Lý H,,6 km,0901000012,h@example.com,Cựu sinh viên\n"
+                            "13,Mai I,,6 km,0901000013,,Khách lẻ\n").encode())
+    with pytest.raises(RunnerDataError, match="PUBLIC_URL"):
+        mailer.send("mail")
+    monkeypatch.setattr(settings, "public_url", "https://run.example.com/")
+    out = tmp_path / "mail.csv"
+    assert mailer.export_csv("mail", out) == 2
+    text = out.read_text("utf-8-sig")
+    assert "https://run.example.com/runner?e=mail" in text and "Mai I" not in text
+
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def starttls(self, **k): pass
+        def login(self, *a): pass
+        def quit(self): pass
+        def send_message(self, msg):
+            sent.append(msg)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_from", "btc@example.com")
+    stats = mailer.send("mail", delay=0, progress=lambda _: None)
+    assert stats == {"sent": 2, "failed": []}
+    assert sent[0]["To"] == "g@example.com" and "11" in sent[0]["Subject"]
+    body = sent[0].get_content()
+    assert "Võ G" in body and "GIA" in body and "https://run.example.com/runner?e=mail" in body
+    assert mailer.send("mail", delay=0)["sent"] == 0  # đã gửi rồi thì không gửi lại
+    assert mailer.send("mail", resend=True, bibs=["12"], delay=0, progress=lambda _: None)["sent"] == 1
+
+    bad = tmp_path / "mau.txt"
+    bad.write_text("Tiêu đề: Chào {ten_sai}\n\nNội dung", "utf-8")
+    with pytest.raises(RunnerDataError, match="ten_sai"):
+        mailer.send("mail", template=bad, resend=True, delay=0)
+    bad.write_text("Không có tiêu đề", "utf-8")
+    with pytest.raises(RunnerDataError, match="Tiêu đề"):
+        mailer.load_template(bad)
+
+
+def test_landing_page(client, monkeypatch):
+    from app.config import settings
+
+    assert client.get("/api/site").json()["landing_event"] is None
+    assert "event-list" in client.get("/").text  # không cấu hình: trang tìm ảnh như cũ
+    monkeypatch.setattr(settings, "landing_event", "hcmiu-run-2026")
+    home = client.get("/")
+    assert home.status_code == 200 and "HCMIU" in home.text and "landing.js" in home.text
+    assert "event-list" in client.get("/?e=hcmiu-run-2026").text  # trang tìm ảnh vẫn mở được
+    assert client.get("/api/site").json()["landing_event"] == "hcmiu-run-2026"
+    for path in ("/static/hcmiu/landing.css", "/static/hcmiu/landing.js", "/static/hcmiu/img/cover.jpg",
+                 "/static/hcmiu/img/map-6km.jpg", "/static/fonts/fonts.css"):
+        assert client.get(path).status_code == 200, path
+    assert "style=" not in home.text and "<script>" not in home.text  # CSP không cho style/script nội tuyến
+    monkeypatch.setattr(settings, "landing_page", "../main.py")
+    assert "event-list" in client.get("/").text  # không cho trỏ ra ngoài thư mục static
+
+
+def test_admin_dashboard(client, monkeypatch):
+    from app.config import settings
+    from app.db import AdminUser
+
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="boss", full_name="Trưởng ban", password_hash=hash_code("mat-khau-dai")))
+    api = "/api/admin"
+    assert client.get(f"{api}/overview").status_code == 401
+    assert client.post(f"{api}/login", json={"username": "boss", "password": "sai-roi-nhe"}).status_code == 403
+    assert client.post(f"{api}/login", json={"username": "khong-co", "password": "mat-khau-dai"}).status_code == 403
+    login = client.post(f"{api}/login", json={"username": "BOSS ", "password": "mat-khau-dai"}).json()
+    auth = {"X-Admin-Session": login["session"]}
+    assert client.get(f"{api}/me", headers=auth).json()["full_name"] == "Trưởng ban"
+
+    # tạo sự kiện, nhập VĐV bằng file tải lên, thống kê
+    source = TMP / "admin-src"
+    source.mkdir(exist_ok=True)
+    bad = client.post(f"{api}/events", headers=auth, json={"slug": "Sai Slug", "name": "x", "source_dir": str(source)})
+    assert bad.status_code == 400
+    assert client.post(f"{api}/events", headers=auth, json={"slug": "adm", "name": "Giải admin", "kind": "run",
+                                                             "source_dir": str(TMP / "khong-co")}).status_code == 400
+    assert client.post(f"{api}/events", headers=auth, json={"slug": "adm", "name": "Giải admin", "kind": "run",
+                                                             "source_dir": str(source), "bib_enabled": True}).status_code == 200
+    csv_data = "Số BIB,Họ tên,SĐT,Size áo,Cự ly\n701,Ngô E,0933333333,L,6 km\n702,Đỗ F,0944444444,M,3 km\n"
+    bad_csv = client.post(f"{api}/events/adm/runners/import", headers=auth, files={"file": ("a.csv", b"BIB\n1\n")})
+    assert bad_csv.status_code == 400 and "Thiếu cột" in bad_csv.json()["detail"]
+    stats = client.post(f"{api}/events/adm/runners/import", headers=auth,
+                        files={"file": ("ds.csv", csv_data.encode())}).json()
+    assert (stats["new"], stats["updated"]) == (2, 0)
+    ev = {e["slug"]: e for e in client.get(f"{api}/overview", headers=auth).json()["events"]}["adm"]
+    assert (ev["runners"], ev["shirts_received"], ev["is_active"]) == (2, 0, True)
+
+    # tìm, sửa VĐV, phát áo thủ công, xuất CSV
+    found = client.get(f"{api}/events/adm/runners", params={"q": "ngo"}, headers=auth).json()
+    assert found["total"] in (0, 1)  # SQLite LIKE không bỏ dấu; tìm theo BIB và số điện thoại chắc chắn được
+    assert client.get(f"{api}/events/adm/runners", params={"q": "701"}, headers=auth).json()["total"] == 1
+    assert client.get(f"{api}/events/adm/runners", params={"q": "4444"}, headers=auth).json()["results"][0]["bib"] == "702"
+    edited = client.patch(f"{api}/events/adm/runners/701", headers=auth, json={"shirt_size": "XL", "phone": "+84933333399"})
+    assert (edited.json()["shirt_size"], edited.json()["phone"]) == ("XL", "0933333399")
+    assert client.patch(f"{api}/events/adm/runners/701", headers=auth, json={"phone": "123"}).status_code == 400
+    assert client.post(f"{api}/events/adm/runners/701/pickup", headers=auth).json()["shirt_received_at"]
+    assert client.post(f"{api}/events/adm/runners/701/pickup", headers=auth).status_code == 409
+    received = client.get(f"{api}/events/adm/runners", params={"status": "received"}, headers=auth).json()
+    assert [r["bib"] for r in received["results"]] == ["701"]
+    sizes = {s["key"]: s for s in client.get(f"{api}/events/adm/breakdown", headers=auth).json()["sizes"]}
+    assert (sizes["XL"]["total"], sizes["XL"]["received"]) == (1, 1)
+    exported = client.get(f"{api}/events/adm/runners.csv", headers=auth)
+    assert exported.status_code == 200 and "Ngô E" in exported.content.decode("utf-8-sig")
+    assert client.post(f"{api}/events/adm/runners/701/pickup", params={"received": False},
+                       headers=auth).json()["shirt_received_at"] is None
+    assert client.get(f"{api}/events/adm/runners/701/photo", headers=auth).status_code == 404
+
+    # điều khoản, mã nhân viên, đóng sự kiện
+    assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "  "}).status_code == 400
+    assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "Cam kết."}).json()["text"] == "Cam kết."
+    assert client.put(f"{api}/events/adm/staff-code", headers=auth, json={"code": "123"}).status_code == 400
+    assert client.put(f"{api}/events/adm/staff-code", headers=auth, json={"code": "quay-so-2"}).status_code == 200
+    pending = client.get(f"{api}/events/adm/runners", params={"status": "terms_pending"}, headers=auth).json()
+    assert pending["total"] == 2
+    assert client.patch(f"{api}/events/adm", headers=auth, json={"is_active": False}).status_code == 200
+    assert "adm" not in {e["slug"] for e in client.get("/api/events").json()}
+    assert client.get(f"{api}/events/adm/terms", headers=auth).status_code == 200  # admin vẫn xem được
+
+    # tài khoản: tạo, khoá thì phiên bị huỷ, không tự khoá mình
+    other = client.post(f"{api}/admins", headers=auth, json={"username": "phu.ta", "password": "12345678"}).json()
+    assert client.post(f"{api}/admins", headers=auth, json={"username": "phu.ta", "password": "12345678"}).status_code == 409
+    assert client.post(f"{api}/admins", headers=auth, json={"username": "x", "password": "12345678"}).status_code == 400
+    other_auth = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "phu.ta", "password": "12345678"})
+                  .json()["session"]}
+    assert client.get(f"{api}/me", headers=other_auth).status_code == 200
+    assert client.patch(f"{api}/admins/{other['id']}", headers=auth, json={"is_active": False}).status_code == 200
+    assert client.get(f"{api}/me", headers=other_auth).status_code == 401
+    assert client.patch(f"{api}/admins/{login['admin']['id']}", headers=auth, json={"is_active": False}).status_code == 400
+    actions = [r["action"] for r in client.get(f"{api}/logs", headers=auth).json()["results"]]
+    assert "Tạo sự kiện" in actions and "Phát áo" in actions and "Sửa tài khoản admin" in actions
+    assert client.post(f"{api}/logout", headers=auth).status_code == 200
+    assert client.get(f"{api}/me", headers=auth).status_code == 401
+
+    # link đặt mật khẩu dùng một lần
+    from app.admin import new_setup_link, setup_hash
+    token, stored = new_setup_link()
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="moi", password_hash=stored))
+        db.add(AdminUser(username="het-han", password_hash=setup_hash("ma-cu-het-han-roi", 1)))
+    assert client.post(f"{api}/login", json={"username": "moi", "password": stored}).status_code == 403
+    assert client.post(f"{api}/setup", json={"token": "ma-cu-het-han-roi", "password": "12345678"}).status_code == 403
+    assert client.post(f"{api}/setup", json={"token": token, "password": "ngan"}).status_code == 400
+    done = client.post(f"{api}/setup", json={"token": token, "password": "mat-khau-moi-1"})
+    assert done.status_code == 200 and done.json()["admin"]["username"] == "moi"
+    assert client.get(f"{api}/me", headers={"X-Admin-Session": done.json()["session"]}).status_code == 200
+    assert client.post(f"{api}/setup", json={"token": token, "password": "mat-khau-moi-2"}).status_code == 403
+    assert client.post(f"{api}/login", json={"username": "moi", "password": "mat-khau-moi-1"}).status_code == 200
+
+    # trang và tên miền quản trị
+    page = client.get("/admin")
+    assert page.status_code == 200 and "admin.js" in page.text and "style=" not in page.text and "<script>" not in page.text
+    monkeypatch.setattr(settings, "admin_host", "run-dashboard.iuoss.com")
+    assert client.get("/admin", headers={"host": "run.iuoss.com"}).status_code == 404
+    assert client.post(f"{api}/login", headers={"host": "run.iuoss.com"}, json={"username": "a", "password": "b"}).status_code == 404
+    assert client.get("/admin", headers={"host": "run-dashboard.iuoss.com"}).status_code == 200
+    home = client.get("/", headers={"host": "run-dashboard.iuoss.com"}, follow_redirects=False)
+    assert home.status_code == 302 and home.headers["location"] == "/admin"
+    assert client.get("/admin", headers={"host": "localhost:8100"}).status_code == 200
+    # qua Cloudflare thì không được giả là localhost
+    assert client.get("/admin", headers={"host": "localhost", "cf-connecting-ip": "1.2.3.4"}).status_code == 404
+    assert client.get("/", headers={"host": "run.iuoss.com"}).status_code == 200
+
+
+@pytest.mark.skipif(not (FACES / "two_people.jpg").exists(), reason="cần TEST_FACES_DIR")
+def test_face_search_end_to_end(client):
+    source = TMP / "grad"
+    (source / "sub").mkdir(parents=True)
+    for name in ("obama.jpg", "biden.jpg", "two_people.jpg"):
+        shutil.copy(FACES / name, source / "sub" / name)
+    add_event("grad", source, allow_original=True)
+    assert index_event("grad", jobs=2)["new"] == 3
+    with database.SessionLocal() as db:
+        names = {p.token: Path(p.rel_path).name for p in db.query(Photo)}
+
+    def detect(path):
+        r = client.post("/api/events/grad/detect", data={"consent": "true"},
+                        files={"file": ("x.jpg", Path(path).read_bytes())})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def find(session, faces, mode="any"):
+        r = client.post("/api/events/grad/search", json={"session": session, "faces": faces, "mode": mode})
+        assert r.status_code == 200, r.text
+        return r.json()["results"]
+
+    one = detect(FACES / "obama2.jpg")  # ảnh khác của cùng người
+    assert len(one["faces"]) == 1
+    results = find(one["session"], [0])
+    assert {names[p["id"]] for p in results} == {"obama.jpg", "two_people.jpg"}
+    assert client.get(results[0]["download"]).status_code == 200
+
+    two = detect(FACES / "two_people.jpg")
+    assert len(two["faces"]) == 2
+    assert {names[p["id"]] for p in find(two["session"], [0, 1])} == {"obama.jpg", "biden.jpg", "two_people.jpg"}
+    assert [names[p["id"]] for p in find(two["session"], [0, 1], "all")] == ["two_people.jpg"]
+    assert len(find(two["session"], [0])) == 2
+
+    index = FaceIndex(database.SessionLocal, refresh_seconds=0)
+    with database.SessionLocal() as db:
+        event_id = db.query(Event).filter_by(slug="grad").one().id
+    assert len(index.get(event_id)[0]) == 4
+    (source / "sub" / "biden.jpg").unlink()
+    index_event("grad")
+    assert len(index.get(event_id)[0]) == 3  # bộ nhớ tự cập nhật khi ảnh bị xoá
+
+
+def test_feature_toggles_and_permissions(client):
+    """Tắt tìm ảnh / chứng nhận thì máy chủ chặn; tài khoản chỉ làm được việc vai trò cho phép."""
+    from app.db import AdminUser
+
+    add_event("flags", TMP, kind="run")
+    import_runners("flags", "Số BIB,Họ tên,SĐT,CCCD\n901,Hà K,0901000901,001203000901\n".encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="chu", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "chu", "password": "mat-khau-chu"})
+            .json()["session"]}
+    me = client.get(f"{api}/me", headers=boss).json()
+    assert me["role"] == "Quản trị viên" and "admins" in me["permissions"]  # chưa gán vai trò: toàn quyền
+
+    # tắt tìm ảnh và chứng nhận
+    put = client.put(f"{api}/events/flags/features", headers=boss, json={"photos": False, "certificate": False})
+    assert put.status_code == 200 and put.json()["values"]["photos"] is False
+    assert client.put(f"{api}/events/flags/features", headers=boss, json={"khong-co": True}).status_code == 400
+    listed = {e["slug"]: e for e in client.get("/api/events").json()}["flags"]
+    assert listed["features"] == {"photos": False, "certificate": False, "intro": True, "facts": True,
+                                  "schedule": True, "course": True}
+    assert client.get("/api/events/flags/bib/901").status_code == 403
+    runner = {"X-Runner-Session": client.post("/api/events/flags/runner/login",
+                                              json={"id_number": "001203000901"}).json()["session"]}
+    assert client.get("/api/events/flags/runner/me", headers=runner).json()["features"]["certificate"] is False
+    upload = client.post("/api/events/flags/runner/photo", headers=runner,
+                         files={"file": ("x.jpg", vision.to_jpeg(bib_image()))})
+    assert upload.status_code == 403 and "tạm đóng" in upload.json()["detail"]
+    client.put(f"{api}/events/flags/features", headers=boss, json={"photos": True})
+    assert client.get("/api/events/flags/bib/901").status_code != 403  # mở lại (404: sự kiện thử không bật BIB)
+
+    # vai trò: Nhân viên quầy chỉ phát đồ và xem VĐV
+    data = client.get(f"{api}/roles", headers=boss).json()
+    by_name = {r["name"]: r for r in data["roles"]}
+    assert set(by_name) >= {"Quản trị viên", "Điều hành", "Nhân viên quầy", "Chỉ xem"}
+    assert {p["key"] for p in data["permissions"]} >= {"pickup", "admins", "landing", "logs"}
+    desk = by_name["Nhân viên quầy"]
+    made = client.post(f"{api}/admins", headers=boss, json={"username": "quay1", "password": "12345678",
+                                                            "role_id": desk["id"]}).json()
+    assert made["role"] == "Nhân viên quầy"
+    staff = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "quay1", "password": "12345678"})
+             .json()["session"]}
+    assert client.get(f"{api}/events/flags/runners", headers=staff).status_code == 200
+    assert client.post(f"{api}/events/flags/runners/901/pickup", headers=staff).status_code == 200
+    denied = client.get(f"{api}/events/flags/runners.csv", headers=staff)
+    assert denied.status_code == 403 and "không có quyền" in denied.json()["detail"]
+    for method, path in (("put", "/events/flags/features"), ("get", "/admins"), ("get", "/logs"),
+                         ("get", "/roles"), ("patch", "/events/flags")):
+        assert client.request(method.upper(), f"{api}{path}", headers=staff, json={}).status_code == 403, path
+    # tự đổi mật khẩu thì được, tự nâng vai trò thì không
+    assert client.patch(f"{api}/admins/{made['id']}", headers=staff, json={"password": "87654321"}).status_code == 200
+    assert client.patch(f"{api}/admins/{made['id']}", headers=staff,
+                        json={"role_id": by_name["Quản trị viên"]["id"]}).status_code == 403
+
+    # ma trận quyền: cấp thêm xuất CSV cho Nhân viên quầy, có hiệu lực ngay
+    edited = client.put(f"{api}/roles/{desk['id']}", headers=boss, json={
+        "name": desk["name"], "description": desk["description"],
+        "permissions": desk["permissions"] + ["runners.export"]})
+    assert edited.status_code == 200 and "runners.export" in edited.json()["permissions"]
+    assert client.get(f"{api}/events/flags/runners.csv", headers=staff).status_code == 200
+    assert client.put(f"{api}/roles/{by_name['Quản trị viên']['id']}", headers=boss,
+                      json={"name": "x", "permissions": []}).status_code == 400
+    assert client.delete(f"{api}/roles/{desk['id']}", headers=boss).status_code == 409  # còn người dùng
+    extra = client.post(f"{api}/roles", headers=boss, json={"name": "Tạm", "permissions": ["logs"]}).json()
+    assert client.delete(f"{api}/roles/{extra['id']}", headers=boss).status_code == 200
+
+    # không để hệ thống mất hết người quản lý tài khoản
+    me = client.get(f"{api}/me", headers=boss).json()
+    viewer = by_name["Chỉ xem"]["id"]
+    others = [a for a in client.get(f"{api}/admins", headers=boss).json()
+              if a["id"] != me["id"] and a["is_active"] and "admins" in a["permissions"]]
+    for a in others:
+        client.patch(f"{api}/admins/{a['id']}", headers=boss, json={"is_active": False})
+    lost = client.patch(f"{api}/admins/{me['id']}", headers=boss, json={"role_id": viewer})
+    assert lost.status_code == 400 and "ít nhất một" in lost.json()["detail"]
+    for a in others:
+        client.patch(f"{api}/admins/{a['id']}", headers=boss, json={"is_active": True})
+
+    # nhật ký: lọc, có cả thao tác của quầy
+    logs = client.get(f"{api}/logs", headers=boss, params={"q": "Bật/tắt"}).json()
+    assert logs["total"] >= 2 and all("Bật/tắt" in r["action"] for r in logs["results"])
+    assert client.get(f"{api}/logs", headers=boss, params={"username": "quay1"}).json()["total"] >= 1
+    assert client.get(f"{api}/logs", headers=boss, params={"since": "hom-qua"}).status_code == 400
+    csv_logs = client.get(f"{api}/logs.csv", headers=boss)
+    assert csv_logs.status_code == 200 and "Thời gian" in csv_logs.content.decode("utf-8-sig")
+
+
+def test_staff_page_on_admin_host(client, monkeypatch):
+    """Có ADMIN_HOST: QR nhận đồ trỏ về tên miền quản trị, /staff ở tên miền khác tự chuyển sang đó."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "admin_host", "dash.example.com")
+    moved = client.get("/staff?e=pickup&t=abc.def", follow_redirects=False)
+    assert moved.status_code == 302 and moved.headers["location"] == "https://dash.example.com/staff?e=pickup&t=abc.def"
+    assert client.get("/staff?e=pickup", headers={"host": "dash.example.com"}).status_code == 200
+    auth = {"X-Runner-Session": client.post("/api/events/pickup/runner/login",
+                                            json={"phone": "0911111111", "birth_date": "05/06/2001"}).json()["session"]}
+    client.post("/api/events/pickup/runner/terms/accept", headers=auth)
+    svg = client.get("/api/events/pickup/runner/qr", headers=auth).text
+    size = int(svg.split('width="')[1].split('"')[0])
+    img = np.full((size, size), 255, np.uint8)
+    for x, y in re.findall(r"M(\d+),(\d+)h", svg):
+        img[int(y):int(y) + 8, int(x):int(x) + 8] = 0
+    link = cv2.QRCodeDetector().detectAndDecode(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))[0]
+    assert link.startswith("https://dash.example.com/staff?e=pickup&t=")

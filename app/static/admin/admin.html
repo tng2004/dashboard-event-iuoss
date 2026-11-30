@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Dashboard HCMIU Run Data</title>
+  <link rel="icon" href="/static/admin/iu_logo.png">
+  <link rel="stylesheet" href="/static/fonts/fonts.css">
+  <link rel="stylesheet" href="/static/admin/admin.css?v=4">
+  <script src="/static/admin/admin.js?v=6" defer></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+    <symbol id="i-shirt" viewBox="0 0 24 24"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4M10 17h4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-toggle" viewBox="0 0 24 24"><rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
+  </svg>
+
+  <!-- Đăng nhập -->
+  <section id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="login-box" autocomplete="on">
+      <img class="login-logo" src="/static/admin/iu_logo.png" alt="" width="76" height="76">
+      <h1>Dashboard HCMIU Run Data</h1>
+      <p class="login-sub">Album ảnh &amp; vận động viên</p>
+      <label class="field">
+        <span>Tên đăng nhập</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-user"/></svg>
+          <input id="login-user" name="username" autocomplete="username" maxlength="64" required autocapitalize="off" spellcheck="false"></span>
+      </label>
+      <label class="field">
+        <span>Mật khẩu</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-lock"/></svg>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" maxlength="200" required>
+          <button type="button" id="login-eye" class="eye" aria-label="Hiện mật khẩu"><svg class="ico"><use href="#i-eye"/></svg></button></span>
+      </label>
+      <label class="check"><input id="login-remember" type="checkbox" checked> Ghi nhớ đăng nhập</label>
+      <button class="btn dark block big">Đăng nhập</button>
+      <p id="login-error" class="form-error" role="alert"></p>
+    </form>
+    <form id="setup-form" class="login-box" hidden>
+      <img class="login-logo" src="/static/admin/iu_logo.png" alt="" width="76" height="76">
+      <h1>Đặt mật khẩu</h1>
+      <p class="login-sub">Tạo mật khẩu cho tài khoản quản trị của bạn</p>
+      <label class="field">
+        <span>Mật khẩu mới (ít nhất 8 ký tự)</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-lock"/></svg>
+          <input id="setup-pass" type="password" autocomplete="new-password" minlength="8" maxlength="200" required>
+          <button type="button" class="eye" data-eye="setup-pass" aria-label="Hiện mật khẩu"><svg class="ico"><use href="#i-eye"/></svg></button></span>
+      </label>
+      <label class="field">
+        <span>Nhập lại mật khẩu</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-lock"/></svg>
+          <input id="setup-again" type="password" autocomplete="new-password" minlength="8" maxlength="200" required>
+          <button type="button" class="eye" data-eye="setup-again" aria-label="Hiện mật khẩu"><svg class="ico"><use href="#i-eye"/></svg></button></span>
+      </label>
+      <button class="btn dark block big">Lưu và đăng nhập</button>
+      <p id="setup-error" class="form-error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Ứng dụng -->
+  <div id="app" class="layout" hidden>
+    <aside id="sider" class="sider">
+      <div class="sider-brand">
+        <img src="/static/admin/iu_logo.png" alt="" width="40" height="40">
+        <b>Dashboard HCMIU Run Data</b>
+      </div>
+      <nav class="nav" aria-label="Chức năng">
+        <div class="nav-group">
+          <p class="nav-head">Vận hành</p>
+          <button type="button" data-view="overview"><svg class="ico"><use href="#i-dashboard"/></svg><span>Tổng quan</span></button>
+          <button type="button" data-view="pickup"><svg class="ico"><use href="#i-shirt"/></svg><span>Phát áo</span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-head">Dữ liệu</p>
+          <button type="button" data-view="runners"><svg class="ico"><use href="#i-users"/></svg><span>Vận động viên</span></button>
+          <button type="button" data-view="import"><svg class="ico"><use href="#i-upload"/></svg><span>Nhập dữ liệu</span></button>
+          <button type="button" data-view="photos"><svg class="ico"><use href="#i-image"/></svg><span>Ảnh &amp; chứng nhận</span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-head">Hệ thống</p>
+          <button type="button" data-view="events"><svg class="ico"><use href="#i-calendar"/></svg><span>Sự kiện</span></button>
+          <button type="button" data-view="landing"><svg class="ico"><use href="#i-toggle"/></svg><span>Landing &amp; chức năng</span></button>
+          <button type="button" data-view="terms"><svg class="ico"><use href="#i-file"/></svg><span>Điều khoản &amp; mã phát áo</span></button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-head">Người dùng</p>
+          <button type="button" data-view="admins"><svg class="ico"><use href="#i-shield"/></svg><span>Người dùng</span></button>
+          <button type="button" data-view="roles"><svg class="ico"><use href="#i-grid"/></svg><span>Phân quyền</span></button>
+          <button type="button" data-view="logs"><svg class="ico"><use href="#i-history"/></svg><span>Nhật ký thao tác</span></button>
+        </div>
+      </nav>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <div class="main">
+      <header class="appbar">
+        <button type="button" id="toggle-sider" class="icon-btn" aria-label="Thu gọn menu"><svg class="ico"><use href="#i-panel"/></svg></button>
+        <label class="event-pick">
+          <svg class="ico"><use href="#i-calendar"/></svg>
+          <select id="event-select" aria-label="Sự kiện"></select>
+        </label>
+        <div class="appbar-right">
+          <a id="open-site" class="icon-btn" href="/" target="_blank" rel="noopener" aria-label="Mở trang người dùng" title="Mở trang người dùng"><svg class="ico"><use href="#i-external"/></svg></a>
+          <div class="user-menu">
+            <button type="button" id="user-btn" class="user-btn" aria-haspopup="true" aria-expanded="false">
+              <span id="user-avatar" class="avatar">A</span><span id="user-name" class="user-name"></span><svg class="ico sm"><use href="#i-chevron"/></svg>
+            </button>
+            <div id="user-pop" class="pop" hidden>
+              <button type="button" id="change-pass"><svg class="ico"><use href="#i-key"/></svg>Đổi mật khẩu</button>
+              <button type="button" id="logout"><svg class="ico"><use href="#i-logout"/></svg>Đăng xuất</button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="page-head">
+        <p class="crumbs"><span id="crumb-group"></span><span class="sep">/</span><span id="crumb-page"></span></p>
+        <h1 id="page-title"></h1>
+      </div>
+
+      <main class="content">
+        <!-- Tổng quan -->
+        <section data-page="overview" hidden>
+          <div id="no-event" class="card empty" hidden>
+            <p>Chưa có sự kiện nào.</p>
+            <button type="button" class="btn primary" data-goto="events">Tạo sự kiện</button>
+          </div>
+          <div id="ov" hidden>
+            <div class="event-banner card">
+              <div>
+                <h2 id="ov-name"></h2>
+              </div>
+              <div class="banner-tags" id="ov-tags"></div>
+            </div>
+            <div class="stats">
+              <div class="stat card"><span>Ảnh đã xử lý</span><b id="st-photos">0</b><small id="st-photos-sub"></small></div>
+              <div class="stat card"><span>Vận động viên</span><b id="st-runners">0</b><small id="st-runners-sub"></small></div>
+              <div class="stat card"><span>Đã nhận áo</span><b id="st-shirts">0</b><div class="bar"><i id="st-shirts-bar"></i></div><small id="st-shirts-sub"></small></div>
+              <div class="stat card"><span>Xác nhận điều khoản</span><b id="st-terms">0</b><div class="bar"><i id="st-terms-bar"></i></div><small id="st-terms-sub"></small></div>
+              <div class="stat card"><span>Ảnh VĐV gửi</span><b id="st-uploads">0</b><small>dùng làm chứng nhận</small></div>
+              <div class="stat card"><span>Chứng nhận đã gán</span><b id="st-certs">0</b><div class="bar"><i id="st-certs-bar"></i></div><small id="st-certs-sub"></small></div>
+            </div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head"><h3>Theo cự ly</h3></div>
+                <table class="table"><thead><tr><th>Cự ly</th><th class="num">VĐV</th><th class="num">Đã nhận áo</th><th class="w-bar"></th></tr></thead><tbody id="ov-dist"></tbody></table>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Theo size áo</h3></div>
+                <table class="table"><thead><tr><th>Size</th><th class="num">Đăng ký</th><th class="num">Đã phát</th><th class="num">Còn lại</th></tr></thead><tbody id="ov-size"></tbody></table>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Phát áo gần đây</h3><button type="button" class="btn ghost sm" data-goto="pickup">Mở quầy phát áo</button></div>
+                <ul class="feed" id="ov-recent"></ul>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Hệ thống</h3><button type="button" id="ov-refresh" class="btn ghost sm"><svg class="ico sm"><use href="#i-refresh"/></svg>Làm mới</button></div>
+                <dl class="kv" id="ov-system"></dl>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Phát áo -->
+        <section data-page="pickup" hidden>
+          <div class="grid-pickup">
+            <div class="card">
+              <div class="card-head"><h3>Tìm vận động viên</h3></div>
+              <form id="pk-form" class="row">
+                <input id="pk-bib" class="grow" placeholder="Số BIB" maxlength="16" autocomplete="off" required>
+                <button class="btn primary"><svg class="ico sm"><use href="#i-search"/></svg>Tìm</button>
+              </form>
+              <div class="pk-count">
+                <div><span>Đã phát</span><b id="pk-received">0</b></div>
+                <div><span>Tổng VĐV</span><b id="pk-total">0</b></div>
+              </div>
+              <p class="muted small">Quầy phát áo bằng điện thoại: <a id="pk-staff-link" target="_blank" rel="noopener"></a></p>
+            </div>
+            <div id="pk-result" class="card pk-result" hidden>
+              <p class="tag" id="pk-state"></p>
+              <h2 id="pk-name"></h2>
+              <dl class="kv">
+                <dt>Số BIB</dt><dd id="pk-r-bib"></dd>
+                <dt>Tên BIB</dt><dd id="pk-r-bibname"></dd>
+                <dt>Cự ly</dt><dd id="pk-r-distance"></dd>
+                <dt>Điều khoản</dt><dd id="pk-r-terms"></dd>
+              </dl>
+              <div class="size-box"><span>Size áo</span><b id="pk-r-size"></b></div>
+              <button type="button" id="pk-give" class="btn dark block big">Xác nhận đã phát áo</button>
+              <button type="button" id="pk-undo" class="btn ghost block">Huỷ xác nhận (bấm nhầm)</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Vận động viên -->
+        <section data-page="runners" hidden>
+          <div class="card">
+            <form id="rn-filter" class="toolbar">
+              <label class="search"><svg class="ico sm"><use href="#i-search"/></svg><input id="rn-q" placeholder="Tìm theo BIB, họ tên, số điện thoại" maxlength="100"></label>
+              <select id="rn-status" aria-label="Lọc">
+                <option value="all">Tất cả</option>
+                <option value="not_received">Chưa nhận áo</option>
+                <option value="received">Đã nhận áo</option>
+                <option value="terms_pending">Chưa xác nhận điều khoản</option>
+                <option value="photo">Đã gửi ảnh</option>
+                <option value="no_photo">Chưa gửi ảnh</option>
+                <option value="cert">Có chứng nhận</option>
+                <option value="no_cert">Chưa có chứng nhận</option>
+              </select>
+              <button class="btn primary">Lọc</button>
+              <button type="button" id="rn-export" class="btn ghost"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
+            </form>
+            <div class="table-wrap">
+              <table class="table hover">
+                <thead><tr><th>Số BIB</th><th>Họ tên</th><th>Cự ly</th><th>Size</th><th>Điện thoại</th><th>Điều khoản</th><th>Áo</th><th>Ảnh</th><th>Chứng nhận</th></tr></thead>
+                <tbody id="rn-body"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="rn-total" class="muted"></span>
+              <button type="button" id="rn-prev" class="btn ghost sm">Trước</button>
+              <span id="rn-page"></span>
+              <button type="button" id="rn-next" class="btn ghost sm">Sau</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Nhập dữ liệu -->
+        <section data-page="import" hidden>
+          <div class="grid-2">
+            <form id="im-form" class="card">
+              <div class="card-head"><h3>Nhập danh sách vận động viên</h3></div>
+              <p class="muted">File CSV UTF-8 (trong Excel: Lưu thành &gt; CSV UTF-8). Cột bắt buộc: <b>Số BIB</b>, <b>Họ tên</b>, <b>Số điện thoại</b>. Cột thêm: Tên BIB, Cự ly, Size áo.</p>
+              <label class="drop">
+                <input id="im-file" type="file" accept=".csv,text/csv" required>
+                <svg class="ico lg"><use href="#i-upload"/></svg>
+                <span id="im-name">Chọn file CSV</span>
+              </label>
+              <p class="muted small">Nhập lại file mới sẽ cập nhật theo số BIB; VĐV không có trong file được giữ nguyên, cùng ảnh, chứng nhận và trạng thái nhận áo.</p>
+              <button class="btn primary">Nhập danh sách</button>
+              <div id="im-result" class="result-box" hidden></div>
+            </form>
+            <div class="card">
+              <div class="card-head"><h3>Mẫu file</h3></div>
+              <div class="table-wrap">
+                <table class="table"><thead><tr><th>Số BIB</th><th>Họ tên</th><th>Số điện thoại</th><th>Tên BIB</th><th>Cự ly</th><th>Size áo</th></tr></thead>
+                  <tbody><tr><td>3001</td><td>Nguyễn Văn An</td><td>0901234567</td><td>AN NGUYEN</td><td>3 km</td><td>M</td></tr>
+                  <tr><td>6002</td><td>Trần Thị Bình</td><td>0912345678</td><td>BINH</td><td>6 km</td><td>S</td></tr></tbody></table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Ảnh & chứng nhận -->
+        <section data-page="photos" hidden>
+          <div class="stats">
+            <div class="stat card"><span>Ảnh đã xử lý</span><b id="ph-photos">0</b><small id="ph-last"></small></div>
+            <div class="stat card"><span>Khuôn mặt</span><b id="ph-faces">0</b></div>
+            <div class="stat card"><span>Số BIB đọc được</span><b id="ph-bibs">0</b></div>
+            <div class="stat card"><span>Ảnh lỗi</span><b id="ph-errors">0</b></div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>Xử lý ảnh mới</h3></div>
+              <p class="muted">Chép ảnh vào thư mục nguồn, rồi chạy lệnh này trên máy chủ (để cửa sổ chạy, ảnh chép thêm sẽ tự được xử lý):</p>
+              <p class="mono-line"><code id="ph-source"></code></p>
+              <pre class="code"><code id="ph-cmd"></code></pre>
+              <button type="button" id="ph-copy" class="btn ghost sm">Chép lệnh</button>
+            </div>
+            <form id="cert-form" class="card">
+              <div class="card-head"><h3>Gán chứng nhận</h3></div>
+              <p class="muted">Thư mục trên máy chủ chứa file đặt tên theo số BIB (vd. <code>3001.pdf</code>, <code>6002.jpg</code>). Gán lại sẽ thay file cũ.</p>
+              <div class="row"><input id="cert-dir" class="grow" placeholder="D:\chung-nhan" maxlength="500" required><button class="btn primary">Gán</button></div>
+              <div id="cert-result" class="result-box" hidden></div>
+            </form>
+            <form id="exp-form" class="card">
+              <div class="card-head"><h3>Xuất ảnh VĐV đã gửi</h3></div>
+              <p class="muted">Chép ảnh VĐV gửi lên ra một thư mục trên máy chủ, đặt tên theo số BIB, kèm danh-sach.csv, để làm chứng nhận.</p>
+              <div class="row"><input id="exp-dir" class="grow" placeholder="D:\anh-vdv" maxlength="500" required><button class="btn primary">Xuất</button></div>
+              <div id="exp-result" class="result-box" hidden></div>
+            </form>
+            <div class="card">
+              <div class="card-head"><h3>Ảnh lỗi</h3><button type="button" id="ph-retry-copy" class="btn ghost sm">Chép lệnh xử lý lại</button></div>
+              <div class="table-wrap short"><table class="table"><thead><tr><th>File</th><th>Lỗi</th></tr></thead><tbody id="ph-err-body"></tbody></table></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sự kiện -->
+        <section data-page="events" hidden>
+          <div class="card">
+            <div class="card-head"><h3>Các sự kiện</h3><button type="button" id="ev-new" class="btn primary"><svg class="ico sm"><use href="#i-plus"/></svg>Tạo sự kiện</button></div>
+            <div class="table-wrap">
+              <table class="table"><thead><tr><th>Sự kiện</th><th>Trạng thái</th><th class="num">Ảnh</th><th class="num">VĐV</th><th>Truy cập</th><th></th></tr></thead><tbody id="ev-body"></tbody></table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Điều khoản -->
+        <section data-page="terms" hidden>
+          <div class="grid-2 wide-left">
+            <form id="terms-form" class="card">
+              <div class="card-head"><h3>Điều khoản cam kết</h3><span id="terms-updated" class="muted small"></span></div>
+              <textarea id="terms-text" rows="16" maxlength="30000" placeholder="Nội dung VĐV phải đọc và xác nhận trước khi nhận mã QR lấy áo"></textarea>
+              <p class="muted small">Lưu nội dung mới thì mọi VĐV đã xác nhận bản cũ phải xác nhận lại.</p>
+              <button class="btn primary">Lưu điều khoản</button>
+            </form>
+            <form id="code-form" class="card">
+              <div class="card-head"><h3>Mã nhân viên phát áo</h3></div>
+              <p id="code-state" class="tag"></p>
+              <p class="muted">Nhân viên nhập mã này ở trang phát áo trên điện thoại để quét QR của VĐV. Đặt mã mới thì máy đang dùng mã cũ vẫn dùng được tới hết ca.</p>
+              <input id="code-new" type="password" minlength="6" maxlength="100" autocomplete="new-password" placeholder="Mã mới, ít nhất 6 ký tự" required>
+              <button class="btn primary">Đặt mã</button>
+              <p class="muted small">Trang phát áo: <a id="code-link" target="_blank" rel="noopener"></a></p>
+            </form>
+          </div>
+        </section>
+
+        <!-- Tài khoản admin -->
+        <section data-page="admins" hidden>
+          <div class="grid-2 wide-left">
+            <div class="card">
+              <div class="card-head"><h3>Người dùng</h3></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Trạng thái</th><th>Đăng nhập gần nhất</th><th></th></tr></thead><tbody id="ad-body"></tbody></table></div>
+            </div>
+            <form id="ad-form" class="card">
+              <div class="card-head"><h3>Thêm người dùng</h3></div>
+              <label class="field"><span>Tên đăng nhập</span><input id="ad-user" maxlength="64" required autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+              <label class="field"><span>Họ tên</span><input id="ad-name" maxlength="200" autocomplete="off"></label>
+              <label class="field"><span>Vai trò</span><select id="ad-role" required></select></label>
+              <label class="field"><span>Mật khẩu</span><input id="ad-pass" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+              <button class="btn primary">Tạo tài khoản</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- Nhật ký -->
+        <section data-page="logs" hidden>
+          <div class="card">
+            <form id="lg-filter" class="toolbar">
+              <label class="search"><svg class="ico sm"><use href="#i-search"/></svg><input id="lg-q" placeholder="Tìm trong thao tác, chi tiết (vd. BIB 3001)" maxlength="100"></label>
+              <select id="lg-user" aria-label="Tài khoản"><option value="">Mọi tài khoản</option></select>
+              <label class="date"><span>Từ</span><input id="lg-since" type="date"></label>
+              <label class="date"><span>Đến</span><input id="lg-until" type="date"></label>
+              <button class="btn primary">Lọc</button>
+              <button type="button" id="lg-export" class="btn ghost"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
+            </form>
+            <p class="muted small">Ghi lại mọi thao tác trên trang quản trị, cùng các lượt phát đồ và check-in tại quầy (tài khoản "quầy").</p>
+            <div class="table-wrap"><table class="table"><thead><tr><th>Thời gian</th><th>Tài khoản</th><th>Thao tác</th><th>Chi tiết</th></tr></thead><tbody id="lg-body"></tbody></table></div>
+            <div class="pager">
+              <span id="lg-total" class="muted"></span>
+              <button type="button" id="lg-prev" class="btn ghost sm">Trước</button>
+              <span id="lg-page"></span>
+              <button type="button" id="lg-next" class="btn ghost sm">Sau</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Landing & chức năng -->
+        <section data-page="landing" hidden>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>Chức năng</h3></div>
+              <p class="muted">Tắt thì chức năng bị ẩn trên landing, trang VĐV, trang tìm ảnh, và máy chủ chặn luôn. Dữ liệu (ảnh, chứng nhận) vẫn giữ nguyên; bật lại là dùng tiếp.</p>
+              <div id="ft-function" class="toggles"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Nội dung landing page</h3><a id="ft-open" class="btn ghost sm" target="_blank" rel="noopener"><svg class="ico sm"><use href="#i-external"/></svg>Xem trang</a></div>
+              <p class="muted">Ẩn hoặc hiện từng khối trên trang chủ. Màn hình đầu (ảnh cover và nút vào Cổng vận động viên) luôn hiện.</p>
+              <div id="ft-landing" class="toggles"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Phân quyền -->
+        <section data-page="roles" hidden>
+          <div class="card">
+            <div class="card-head"><h3>Ma trận quyền</h3>
+              <div class="row"><button type="button" id="rl-new" class="btn ghost sm"><svg class="ico sm"><use href="#i-plus"/></svg>Thêm vai trò</button>
+              <button type="button" id="rl-save" class="btn primary sm" disabled>Lưu thay đổi</button></div></div>
+            <p class="muted">Tick ô để cấp quyền cho vai trò, rồi bấm Lưu. Vai trò Quản trị viên luôn đủ quyền. Mọi tài khoản đều xem được Tổng quan và tự đổi được mật khẩu của mình.</p>
+            <div class="table-wrap"><table class="table matrix"><thead id="rl-head"></thead><tbody id="rl-body"></tbody></table></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Chi tiết VĐV -->
+  <dialog id="rn-dialog" class="dialog">
+    <form id="rn-edit" method="dialog">
+      <div class="dialog-head"><h3 id="rd-title"></h3><button type="button" class="icon-btn" data-close aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body rd-grid">
+        <div class="rd-photo"><img id="rd-photo" alt="Ảnh VĐV gửi" hidden><p id="rd-nophoto" class="muted">Chưa gửi ảnh</p></div>
+        <div>
+          <label class="field"><span>Họ tên</span><input id="rd-name" maxlength="200" required></label>
+          <div class="row2">
+            <label class="field"><span>Tên BIB</span><input id="rd-bibname" maxlength="100"></label>
+            <label class="field"><span>Số điện thoại</span><input id="rd-phone" maxlength="32" inputmode="tel" required></label>
+          </div>
+          <div class="row2">
+            <label class="field"><span>Cự ly</span><input id="rd-distance" maxlength="50"></label>
+            <label class="field"><span>Size áo</span><input id="rd-size" maxlength="20"></label>
+          </div>
+          <dl class="kv" id="rd-status"></dl>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="rd-cert" class="btn ghost" hidden><svg class="ico sm"><use href="#i-download"/></svg>Chứng nhận</button>
+        <button type="button" id="rd-pickup" class="btn ghost"></button>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Đóng</button>
+        <button id="rd-save" class="btn primary" value="save">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Tạo / sửa sự kiện -->
+  <dialog id="ev-dialog" class="dialog">
+    <form id="ev-form" method="dialog">
+      <div class="dialog-head"><h3 id="ev-title"></h3><button type="button" class="icon-btn" data-close aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body">
+        <label class="field"><span>Tên sự kiện</span><input id="ev-name" maxlength="200" required></label>
+        <div class="row2">
+          <label class="field"><span>Mã (slug, dùng trong đường dẫn)</span><input id="ev-slug" maxlength="64" pattern="[a-z0-9\-]+" required autocapitalize="off" spellcheck="false"></label>
+          <label class="field"><span>Loại</span><select id="ev-kind"><option value="run">Giải chạy</option><option value="graduation">Lễ tốt nghiệp</option><option value="other">Khác</option></select></label>
+        </div>
+        <label class="field"><span>Thư mục ảnh gốc trên máy chủ</span><input id="ev-source" maxlength="500" placeholder="D:\Anh-su-kien\ten-su-kien" required></label>
+        <label class="field"><span>Mã truy cập <small id="ev-code-hint" class="muted"></small></span><input id="ev-code" type="password" maxlength="100" autocomplete="new-password"></label>
+        <div class="switches">
+          <label class="check"><input id="ev-active" type="checkbox" checked> Đang mở</label>
+          <label class="check"><input id="ev-bib" type="checkbox" checked> Tìm theo số BIB</label>
+          <label class="check"><input id="ev-original" type="checkbox"> Cho tải ảnh gốc</label>
+          <label class="check" id="ev-clear-wrap"><input id="ev-clear" type="checkbox"> Bỏ mã truy cập (công khai)</label>
+        </div>
+      </div>
+      <div class="dialog-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Huỷ</button><button class="btn primary" value="save">Lưu</button></div>
+    </form>
+  </dialog>
+
+  <!-- Đổi mật khẩu / đặt lại mật khẩu -->
+  <dialog id="pw-dialog" class="dialog small">
+    <form id="pw-form" method="dialog">
+      <div class="dialog-head"><h3 id="pw-title">Đổi mật khẩu</h3><button type="button" class="icon-btn" data-close aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body">
+        <label class="field"><span>Mật khẩu mới</span><input id="pw-new" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+        <label class="field"><span>Nhập lại</span><input id="pw-again" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+      </div>
+      <div class="dialog-foot"><span class="grow"></span><button type="button" class="btn ghost" data-close>Huỷ</button><button class="btn primary" value="save">Lưu</button></div>
+    </form>
+  </dialog>
+
+  <!-- Thêm / sửa vai trò -->
+  <dialog id="rl-dialog" class="dialog small">
+    <form id="rl-form" method="dialog">
+      <div class="dialog-head"><h3 id="rl-title">Thêm vai trò</h3><button type="button" class="icon-btn" data-close aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button></div>
+      <div class="dialog-body">
+        <label class="field"><span>Tên vai trò</span><input id="rl-name" maxlength="100" required></label>
+        <label class="field"><span>Mô tả</span><input id="rl-desc" maxlength="300"></label>
+      </div>
+      <div class="dialog-foot"><button type="button" id="rl-delete" class="btn danger" hidden>Xoá vai trò</button><span class="grow"></span><button type="button" class="btn ghost" data-close>Huỷ</button><button class="btn primary" value="save">Lưu</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

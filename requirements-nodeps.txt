@@ -1,0 +1,3 @@
+# Cài bằng --no-deps để không kéo theo dlib (phải biên dịch) và opencv-python (trùng bản headless)
+face_recognition==1.3.0
+rapidocr-onnxruntime==1.4.4

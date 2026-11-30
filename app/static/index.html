@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Album sự kiện</title>
+  <meta name="theme-color" content="#12103f">
+  <link rel="icon" href="/static/admin/iu_logo.png">
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=3">
+  <script src="/static/app.js?v=20261130c" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="logos" href="/" aria-label="Về trang chủ">
+        <img src="/static/hcmiu/img/logo-iu.png?v=2" width="360" height="360" alt="Trường Đại học Quốc tế – ĐHQG-HCM">
+        <img src="/static/hcmiu/img/logo-doan.png" width="331" height="360" alt="Đoàn TNCS Hồ Chí Minh">
+        <img src="/static/hcmiu/img/logo-hsv.svg" width="360" height="360" alt="Hội Sinh viên Việt Nam">
+      </a>
+      <a href="/" class="home"><span aria-hidden="true">←</span> Trang chủ</a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow" id="eyebrow">Album ảnh sự kiện</p>
+    <h1 id="title">Tìm ảnh <em>của bạn</em></h1>
+    <p class="lead" id="lead">Gửi một tấm selfie hoặc nhập số BIB, hệ thống sẽ tìm những khoảnh khắc có bạn.</p>
+  </section>
+
+  <main>
+    <section id="events" hidden>
+      <ul id="event-list"></ul>
+    </section>
+
+    <section id="code-box" class="card" hidden>
+      <label for="code">Mã sự kiện</label>
+      <div class="row">
+        <input id="code" type="password" autocomplete="off" maxlength="100">
+        <button id="code-save" type="button">Tiếp tục</button>
+      </div>
+    </section>
+
+    <section id="hub" hidden>
+      <h2>Dành cho <em>vận động viên</em></h2>
+      <div class="features">
+        <a class="feature hub-link"><b>01</b><strong>Thẻ vận động viên</strong>
+          <span>Họ tên, cự ly, tên trên BIB, số BIB và size áo.</span></a>
+        <a class="feature hub-link" id="hub-terms"><b>02</b><strong>Miễn trừ trách nhiệm</strong>
+          <span>Đọc kỹ và xác nhận trước khi nhận racekit.</span></a>
+        <a class="feature hub-link" id="hub-qr"><b>03</b><strong>Mã QR nhận racekit</strong>
+          <span>Đưa mã cho nhân viên khi nhận đồ và check-in.</span></a>
+        <a class="feature hub-link" id="hub-cert"><b>04</b><strong>Gửi ảnh, nhận chứng nhận</strong>
+          <span>Gửi ảnh sau khi chạy để nhận e-certificate.</span></a>
+      </div>
+      <p class="hint">Đăng nhập bằng số CCCD, hoặc số điện thoại kèm ngày sinh bạn đã đăng ký.</p>
+    </section>
+
+    <section id="no-photos" class="card" hidden>
+      <h2>Ảnh sự kiện <em>sắp có</em></h2>
+      <p class="hint">Ảnh sẽ được cập nhật sau khi sự kiện diễn ra. Khi đó bạn có thể gửi selfie hoặc nhập số BIB
+        để tìm ảnh có mình. Hãy quay lại sau nhé.</p>
+    </section>
+
+    <section id="finder" hidden>
+      <h2 id="finder-title" hidden>Tìm <em>ảnh của bạn</em></h2>
+      <div class="tabs" id="tabs" hidden>
+        <button type="button" id="tab-face" class="active">Khuôn mặt</button>
+        <button type="button" id="tab-bib">Số BIB</button>
+      </div>
+
+      <div id="face-panel" class="card">
+        <p class="hint">Chụp một ảnh selfie rõ mặt, hoặc chọn ảnh có bạn (và người đi cùng).</p>
+        <label class="check">
+          <input type="checkbox" id="consent">
+          <span>Tôi đồng ý cho hệ thống xử lý khuôn mặt trong ảnh để tìm ảnh sự kiện. Ảnh tải lên không được lưu lại;
+          dữ liệu tạm tự xoá sau ít phút. Tôi chỉ tải ảnh của mình hoặc của người đã đồng ý.</span>
+        </label>
+        <div class="row">
+          <label class="button primary">Chụp selfie
+            <input type="file" id="camera" accept="image/*" capture="user" hidden disabled>
+          </label>
+          <label class="button">Chọn ảnh có sẵn
+            <input type="file" id="picker" accept="image/*" hidden disabled>
+          </label>
+        </div>
+      </div>
+
+      <div id="bib-panel" class="card" hidden>
+        <label for="bib">Nhập số BIB</label>
+        <form id="bib-form" class="row">
+          <input id="bib" inputmode="text" maxlength="16" placeholder="Ví dụ: 1234" required>
+          <button class="primary">Tìm ảnh</button>
+        </form>
+      </div>
+
+      <div id="chooser" class="card" hidden>
+        <p id="chooser-hint" class="hint"></p>
+        <div id="faces"></div>
+        <fieldset id="mode" hidden>
+          <label class="check"><input type="radio" name="mode" value="any" checked><span>Ảnh có <b>một trong</b> những người đã chọn</span></label>
+          <label class="check"><input type="radio" name="mode" value="all"><span>Chỉ ảnh <b>chụp chung</b> đủ những người đã chọn</span></label>
+        </fieldset>
+        <button type="button" id="find" class="primary wide">Tìm ảnh</button>
+        <div id="found-bibs"></div>
+      </div>
+    </section>
+
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="results" hidden>
+      <h2 id="count"></h2>
+      <div id="grid"></div>
+      <button type="button" id="more" class="wide" hidden>Xem thêm</button>
+    </section>
+  </main>
+
+  <dialog id="viewer">
+    <img id="viewer-img" alt="Ảnh sự kiện">
+    <div class="row">
+      <button type="button" id="prev" aria-label="Ảnh trước">‹</button>
+      <a id="download" class="button primary" download>Tải ảnh về</a>
+      <button type="button" id="next" aria-label="Ảnh sau">›</button>
+      <button type="button" id="close">Đóng</button>
+    </div>
+  </dialog>
+</body>
+</html>

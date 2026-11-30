@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Quầy VĐV</title>
+  <meta name="theme-color" content="#12103f">
+  <link rel="icon" href="/static/admin/iu_logo.png">
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=3">
+  <script src="/static/staff.js?v=20261130d" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="logos" id="back-logos" href="/" aria-label="Về trang chủ">
+        <img src="/static/hcmiu/img/logo-iu.png?v=2" width="360" height="360" alt="Trường Đại học Quốc tế – ĐHQG-HCM">
+        <img src="/static/hcmiu/img/logo-doan.png" width="331" height="360" alt="Đoàn TNCS Hồ Chí Minh">
+        <img src="/static/hcmiu/img/logo-hsv.svg" width="360" height="360" alt="Hội Sinh viên Việt Nam">
+      </a>
+      <a id="back" href="/" class="home"><span aria-hidden="true">←</span> Trang chủ</a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow">Nhân viên · Nhận đồ &amp; check-in</p>
+    <h1 id="title">Quầy <em>VĐV</em></h1>
+  </section>
+
+  <main>
+    <section id="code-box" class="card" hidden>
+      <label for="code">Mã sự kiện</label>
+      <div class="row">
+        <input id="code" type="password" autocomplete="off" maxlength="100">
+        <button id="code-save" type="button">Tiếp tục</button>
+      </div>
+    </section>
+
+    <form id="login" class="card" hidden>
+      <h2>Mã nhân viên</h2>
+      <p class="hint">Nhập mã do ban tổ chức cấp. Máy này sẽ nhớ mã trong ca làm việc.</p>
+      <input id="staff-code" class="block" type="password" autocomplete="off" maxlength="100" required>
+      <button class="primary wide">Vào quầy</button>
+    </form>
+
+    <section id="desk" hidden>
+      <div class="card stats">
+        <div><span class="eyebrow">Đã nhận đồ</span><strong id="stat-received">0</strong></div>
+        <div><span class="eyebrow">Đã check-in</span><strong id="stat-checked">0</strong></div>
+        <div><span class="eyebrow">Tổng VĐV</span><strong id="stat-total">0</strong></div>
+      </div>
+
+      <form id="find" class="card">
+        <h2>Tìm VĐV</h2>
+        <p class="hint">Quét mã QR trên thẻ VĐV bằng camera điện thoại, hoặc nhập số BIB.</p>
+        <div class="row">
+          <input id="find-bib" inputmode="text" maxlength="16" placeholder="Số BIB" autocomplete="off" required>
+          <button class="primary">Tìm</button>
+        </div>
+      </form>
+
+      <div id="result" class="card result" hidden>
+        <p class="runner-name" id="r-name"></p>
+        <dl class="facts">
+          <dt>Số BIB</dt><dd id="r-bib"></dd>
+          <dt>Tên BIB</dt><dd id="r-bib-name"></dd>
+          <dt>Cự ly</dt><dd id="r-distance"></dd>
+          <dt>Đối tượng</dt><dd id="r-category"></dd>
+          <dt>Miễn trừ TN</dt><dd id="r-terms"></dd>
+          <dt>Nhận đồ</dt><dd id="r-received"></dd>
+          <dt>Check-in</dt><dd id="r-checkin"></dd>
+        </dl>
+
+        <div class="tabs" role="group" aria-label="Thao tác">
+          <button type="button" id="mode-pickup" aria-pressed="true" class="active">Nhận đồ</button>
+          <button type="button" id="mode-checkin" aria-pressed="false">Check-in chạy</button>
+        </div>
+
+        <div id="pickup-panel">
+          <div class="shirt"><span>Size áo</span><strong id="r-shirt"></strong></div>
+          <div id="give-box">
+            <label class="check"><input type="checkbox" id="proxy-on"><span>Người khác nhận thay (uỷ quyền)</span></label>
+            <div id="proxy-box" hidden>
+              <label for="proxy-name">Họ tên người nhận thay</label>
+              <input id="proxy-name" class="block" maxlength="200" autocomplete="off">
+              <label for="proxy-phone">SĐT người nhận thay</label>
+              <input id="proxy-phone" class="block" type="tel" inputmode="tel" maxlength="20" autocomplete="off">
+            </div>
+            <button type="button" id="give" class="primary wide">Xác nhận đã phát đồ</button>
+          </div>
+          <button type="button" id="undo" class="wide" hidden>Huỷ xác nhận phát đồ (bấm nhầm)</button>
+        </div>
+
+        <div id="checkin-panel" hidden>
+          <button type="button" id="checkin" class="primary wide">Xác nhận check-in</button>
+          <button type="button" id="checkin-undo" class="wide" hidden>Huỷ check-in (bấm nhầm)</button>
+        </div>
+      </div>
+
+      <button type="button" id="logout" class="wide">Kết thúc ca</button>
+    </section>
+
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

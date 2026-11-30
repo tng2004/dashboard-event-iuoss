@@ -1,0 +1,257 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const MAX_SIDE = 2560;   // ảnh dùng cho chứng nhận nên giữ lớn hơn ảnh selfie tìm kiếm
+const slug = new URLSearchParams(location.search).get("e") || "";
+const base = `/api/events/${encodeURIComponent(slug)}/runner`;
+let event_ = null;
+let accessCode = "";
+let session = "";
+const blobs = {};
+let busy = false;
+let byPhone = false;   // đăng nhập bằng SĐT + ngày sinh thay vì CCCD
+
+function status(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+  if (text && !isError) setTimeout(() => { if ($("status").textContent === text) status(""); }, 4000);
+}
+
+function stored(key) {
+  try { return sessionStorage.getItem(key + ":" + slug) || ""; } catch { return ""; }
+}
+function store(key, value) {
+  try {
+    if (value) sessionStorage.setItem(key + ":" + slug, value);
+    else sessionStorage.removeItem(key + ":" + slug);
+  } catch { /* chế độ riêng tư */ }
+}
+const when = (iso) => (iso || "").replace("T", " ");
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (accessCode) headers["X-Access-Code"] = encodeURIComponent(accessCode);
+  if (session) headers["X-Runner-Session"] = session;
+  let response;
+  try {
+    response = await fetch(path, { ...options, headers });
+  } catch {
+    throw new Error("Mất kết nối mạng, vui lòng thử lại.");
+  }
+  if (response.ok) return response;
+  let detail = "Có lỗi xảy ra, vui lòng thử lại.";
+  try {
+    const body = await response.json();
+    if (typeof body.detail === "string") detail = body.detail;
+  } catch { /* không phải JSON */ }
+  if (response.status === 401) logout();
+  if (response.status === 403 && !path.endsWith("/login")) show("code");
+  throw new Error(detail);
+}
+
+async function run(task) {
+  if (busy) return;
+  busy = true;
+  try { await task(); } catch (error) { status(error.message, true); } finally { busy = false; }
+}
+
+function show(part) {
+  $("code-box").hidden = part !== "code";
+  $("login").hidden = part !== "login";
+  $("profile").hidden = part !== "profile";
+}
+
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();   // trình duyệt tự xoay ảnh theo EXIF
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!blob) throw new Error("toBlob");
+    return blob;
+  } catch {
+    throw new Error("Không mở được ảnh này. Hãy dùng ảnh JPG hoặc PNG.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/* Ảnh cần header đăng nhập nên tải bằng fetch rồi gắn vào <img> qua blob: */
+async function loadImage(id, path) {
+  if (blobs[id]) URL.revokeObjectURL(blobs[id]);
+  blobs[id] = URL.createObjectURL(await (await api(path)).blob());
+  $(id).src = blobs[id];
+}
+
+async function renderTerms(runner) {
+  $("terms-card").hidden = !runner.has_terms;
+  $("nav-terms").hidden = !runner.has_terms;
+  if (!runner.has_terms) return;
+  const terms = await (await api(`${base}/terms`)).json();
+  $("terms-text").textContent = terms.text;
+  $("terms-text-again").textContent = terms.text;
+  $("terms-todo").hidden = terms.accepted;
+  $("terms-done").hidden = !terms.accepted;
+  $("terms-at").textContent = terms.accepted_at ? `lúc ${when(terms.accepted_at)}.` : "";
+  $("terms-check").checked = false;
+  $("terms-accept").disabled = true;
+}
+
+/* Thẻ VĐV: mã QR dùng cho cả nhận racekit lẫn check-in, nên vẫn hiện sau khi đã nhận đồ. */
+async function renderQr(runner) {
+  $("qr-box").hidden = !runner.pickup_enabled;
+  const received = Boolean(runner.shirt_received_at);
+  $("state-received").hidden = !received;
+  $("state-received").textContent = received
+    ? `Đã nhận racekit lúc ${when(runner.shirt_received_at)}${runner.proxy_name ? ` (nhận thay: ${runner.proxy_name})` : ""}`
+    : "";
+  $("state-checkin").hidden = !runner.checked_in_at;
+  $("state-checkin").textContent = runner.checked_in_at ? `Đã check-in lúc ${when(runner.checked_in_at)}` : "";
+  if (!runner.pickup_enabled) return;
+  $("qr-locked").hidden = runner.terms_accepted;
+  $("qr-ready").hidden = !runner.terms_accepted;
+  if (runner.terms_accepted) await loadImage("qr-img", `${base}/qr`);
+}
+
+/* Chưa xác nhận miễn trừ trách nhiệm thì đưa phần đó lên đầu, xác nhận rồi thì thẻ VĐV lên đầu. */
+function arrange(runner) {
+  const pending = runner.has_terms && !runner.terms_accepted;
+  const [first, second] = pending ? ["terms-card", "pass-card"] : ["pass-card", "terms-card"];
+  $("quick").after($(first));
+  $(first).after($(second));
+}
+
+async function render(runner) {
+  $("p-name").textContent = runner.full_name;
+  $("p-bib").textContent = runner.bib;
+  $("p-bib-name").textContent = runner.bib_name || "—";
+  $("p-distance").textContent = runner.distance || "—";
+  $("p-shirt").textContent = runner.shirt_size || "—";
+  arrange(runner);
+  // phần ban tổ chức đang tạm đóng (bật lại trong trang quản trị)
+  const on = runner.features || {};
+  for (const id of ["photo-card", "cert-card", "nav-photo"]) $(id).hidden = on.certificate === false;
+  for (const id of ["find-card", "nav-find"]) $(id).hidden = on.photos === false;
+  $("photo-at").textContent = runner.photo_at ? `Đã gửi lúc ${when(runner.photo_at)}` : "Bạn chưa gửi ảnh.";
+  $("photo-label").firstChild.textContent = runner.photo_at ? "Gửi ảnh khác " : "Chọn ảnh để gửi ";
+  $("cert-none").hidden = Boolean(runner.certificate);
+  $("cert-link").hidden = !runner.certificate;
+  if (runner.certificate) $("cert-link").href = runner.certificate;
+  show("profile");
+  $("photo").hidden = !runner.photo_at;
+  await Promise.all([
+    renderTerms(runner),
+    renderQr(runner),
+    runner.photo_at ? loadImage("photo", `${base}/photo`).catch(() => { $("photo").hidden = true; }) : null,
+  ]);
+}
+
+function logout() {
+  session = "";
+  store("runner", "");
+  show("login");
+}
+
+async function start() {
+  if (!slug) { location.href = "/"; return; }
+  // về landing nếu đây là sự kiện của trang chủ, không thì về trang tìm ảnh của sự kiện
+  const [site, events] = await Promise.all([
+    api("/api/site").then((r) => r.json()).catch(() => ({})),
+    api("/api/events").then((r) => r.json()),
+  ]);
+  const home = site.landing_event === slug ? "/" : "/?e=" + encodeURIComponent(slug);
+  $("back").href = home;
+  $("back-logos").href = home;
+  event_ = events.find((e) => e.slug === slug);
+  if (!event_) { status("Không tìm thấy sự kiện.", true); return; }
+  $("title").textContent = event_.name;
+  $("pass-event").textContent = event_.name;
+  document.title = event_.name;
+  $("find-link").href = "/?e=" + encodeURIComponent(slug);
+  $("find-hint").textContent = event_.photos
+    ? `Đã có ${event_.photos} ảnh. Gửi selfie hoặc nhập số BIB để tìm ảnh có bạn.`
+    : "Ảnh sự kiện sẽ được cập nhật sau khi giải diễn ra. Bạn quay lại sau nhé.";
+  $("find-link").hidden = !event_.photos;
+  accessCode = event_.needs_code ? stored("code") : "";
+  if (event_.needs_code && !accessCode) { show("code"); return; }
+  session = stored("runner");
+  if (!session) { show("login"); return; }
+  try {
+    await render(await (await api(`${base}/me`)).json());
+  } catch { logout(); }
+}
+
+$("code-save").onclick = () => {
+  accessCode = $("code").value.trim();
+  if (!accessCode) return;
+  store("code", accessCode);
+  status("");
+  run(start);
+};
+
+$("login").onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const data = await (await api(`${base}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(byPhone
+        ? { phone: $("login-phone").value.trim(), birth_date: $("login-birth").value.trim() }
+        : { id_number: $("login-id").value.trim() }),
+    })).json();
+    session = data.session;
+    store("runner", session);
+    $("login-id").value = "";
+    status("");
+    await render(data.runner);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+};
+
+function loginBy(phone) {
+  byPhone = phone;
+  for (const [id, on] of [["by-id", !phone], ["by-phone", phone]]) {
+    $(id).classList.toggle("active", on);
+    $(id).setAttribute("aria-pressed", String(on));
+  }
+  $("login-id-box").hidden = phone;
+  $("login-phone-box").hidden = !phone;
+  $("login-id").required = !phone;
+  $("login-phone").required = phone;
+  $("login-birth").required = phone;
+  (phone ? $("login-phone") : $("login-id")).focus();
+}
+$("by-id").onclick = () => loginBy(false);
+$("by-phone").onclick = () => loginBy(true);
+
+$("terms-check").onchange = () => { $("terms-accept").disabled = !$("terms-check").checked; };
+$("terms-accept").onclick = () => run(async () => {
+  const runner = await (await api(`${base}/terms/accept`, { method: "POST" })).json();
+  await render(runner);
+  status("Đã xác nhận. Cảm ơn bạn!");
+  $("pass-card").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("photo-input").onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  run(async () => {
+    status("Đang gửi ảnh…");
+    const form = new FormData();
+    form.append("file", await shrink(file), "photo.jpg");
+    const runner = await (await api(`${base}/photo`, { method: "POST", body: form })).json();
+    await render(runner);
+    status("Đã gửi ảnh. Cảm ơn bạn!");
+  });
+};
+
+$("logout").onclick = () => { logout(); status(""); };
+
+run(start);

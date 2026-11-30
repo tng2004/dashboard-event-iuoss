@@ -1,0 +1,71 @@
+"""Phân quyền trang quản trị: danh sách quyền, vai trò mặc định, quyền của từng tài khoản."""
+from sqlalchemy import select
+
+from . import db as database
+from .db import AdminRole, AdminUser, AdminUserRole
+
+# mã quyền -> (tên hiển thị, nhóm). Thứ tự này là thứ tự hàng trong ma trận quyền.
+PERMISSIONS = {
+    "pickup": ("Phát áo / nhận đồ thủ công", "Vận hành"),
+    "runners.view": ("Xem danh sách và chi tiết VĐV", "Vận động viên"),
+    "runners.edit": ("Sửa thông tin VĐV", "Vận động viên"),
+    "runners.export": ("Xuất CSV danh sách VĐV (có số điện thoại)", "Vận động viên"),
+    "runners.import": ("Nhập danh sách VĐV từ CSV", "Vận động viên"),
+    "certs": ("Ảnh & chứng nhận: gán chứng nhận, xuất ảnh VĐV", "Dữ liệu"),
+    "events": ("Tạo, sửa, đóng/mở sự kiện", "Hệ thống"),
+    "landing": ("Bật/tắt chức năng, ẩn/hiện nội dung landing", "Hệ thống"),
+    "terms": ("Điều khoản & mã nhân viên phát áo", "Hệ thống"),
+    "admins": ("Tài khoản, vai trò & ma trận quyền", "Hệ thống"),
+    "logs": ("Xem và xuất nhật ký thao tác", "Hệ thống"),
+}
+ALL = list(PERMISSIONS)
+ADMIN_ROLE = "Quản trị viên"
+DEFAULT_ROLES = [
+    (ADMIN_ROLE, "Toàn quyền, gồm cả quản lý tài khoản và phân quyền.", ALL, True),
+    ("Điều hành", "Vận hành giải và dữ liệu VĐV, không quản lý tài khoản.",
+     [p for p in ALL if p != "admins"], False),
+    ("Nhân viên quầy", "Tra cứu VĐV và phát đồ tại quầy.", ["pickup", "runners.view"], False),
+    ("Chỉ xem", "Xem tổng quan và danh sách VĐV.", ["runners.view"], False),
+]
+
+
+def parse(text: str) -> list[str]:
+    return [p for p in (text or "").split(",") if p in PERMISSIONS]
+
+
+def ensure_defaults() -> None:
+    """Tạo các vai trò mặc định khi chưa có vai trò nào; luôn giữ vai trò Quản trị viên đủ quyền."""
+    with database.SessionLocal.begin() as db:
+        roles = {r.name: r for r in db.scalars(select(AdminRole))}
+        if not roles:
+            for name, text, perms, system in DEFAULT_ROLES:
+                db.add(AdminRole(name=name, description=text, permissions=",".join(perms), is_system=system))
+        elif ADMIN_ROLE in roles:
+            roles[ADMIN_ROLE].is_system = True
+            roles[ADMIN_ROLE].permissions = ",".join(ALL)
+        else:
+            db.add(AdminRole(name=ADMIN_ROLE, description=DEFAULT_ROLES[0][1], permissions=",".join(ALL),
+                             is_system=True))
+
+
+def role_of(db, admin_id: int) -> AdminRole | None:
+    """Vai trò của tài khoản; chưa gán thì là vai trò hệ thống (Quản trị viên)."""
+    link = db.get(AdminUserRole, admin_id)
+    role = db.get(AdminRole, link.role_id) if link else None
+    return role or db.scalar(select(AdminRole).where(AdminRole.is_system).order_by(AdminRole.id))
+
+
+def permissions_of(db, admin: AdminUser) -> set[str]:
+    role = role_of(db, admin.id)
+    if role is None:   # chưa có bảng vai trò (chưa chạy ensure_defaults): giữ hành vi cũ, đủ quyền
+        return set(ALL)
+    return set(ALL) if role.is_system else set(parse(role.permissions))
+
+
+def active_managers(db, excluding: int | None = None) -> int:
+    """Số tài khoản đang hoạt động còn quyền quản lý tài khoản (để không ai tự khoá mất quyền của hệ thống)."""
+    count = 0
+    for admin in db.scalars(select(AdminUser).where(AdminUser.is_active)):
+        if admin.id != excluding and "admins" in permissions_of(db, admin):
+            count += 1
+    return count

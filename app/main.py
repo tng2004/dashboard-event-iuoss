@@ -1,0 +1,644 @@
+"""Web server. Chạy đúng 1 tiến trình uvicorn (phiên tạm và hàng đợi nằm trong RAM);
+việc nhận diện được chia cho nhiều tiến trình con theo WORKERS."""
+import asyncio
+import logging
+import secrets
+import re
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import asynccontextmanager
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+from typing import Literal
+from urllib.parse import unquote
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
+
+from . import db as database
+from . import admin, face_models, features, permissions, runners, vision
+from .config import settings
+from .db import Bib, Event, EventSettings, Photo, Runner, RunnerProfile
+from .limits import BodyLimit, Busy, Gate, RateLimiter, SessionStore
+from .matcher import FaceIndex
+from .security import verify_code
+
+log = logging.getLogger("album")
+STATIC = Path(__file__).parent / "static"
+
+
+class ImmutableFiles(StaticFiles):
+    """Ảnh có tên ngẫu nhiên và không đổi nội dung, nên cho Cloudflare và trình duyệt cache lâu."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+class SearchRequest(BaseModel):
+    session: str = Field(max_length=64)
+    faces: list[int] = Field(min_length=1, max_length=8)
+    mode: Literal["any", "all"] = "any"
+
+
+class LoginRequest(BaseModel):
+    """Đăng nhập bằng số CCCD, hoặc bằng số điện thoại kèm ngày sinh."""
+    id_number: str = Field("", max_length=32)
+    phone: str = Field("", max_length=32)
+    birth_date: str = Field("", max_length=32)
+
+
+class StaffLogin(BaseModel):
+    code: str = Field(max_length=100)
+
+
+class PickupRequest(BaseModel):
+    token: str = Field(max_length=64)
+
+
+class HandoverRequest(PickupRequest):
+    """Phát đồ. Có người nhận thay (uỷ quyền) thì ghi họ tên và số điện thoại người đó."""
+    proxy_name: str = Field("", max_length=200)
+    proxy_phone: str = Field("", max_length=32)
+
+
+def create_app() -> FastAPI:
+    settings.media_dir.mkdir(parents=True, exist_ok=True)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        face_models.require()
+        database.init_db()
+        permissions.ensure_defaults()
+        state = app.state
+        state.gate = Gate(settings.workers, settings.max_queue, settings.queue_timeout)
+        state.pool = new_pool()
+        # nạp sẵn mô hình để người dùng đầu tiên không phải chờ
+        loop = asyncio.get_running_loop()
+        await asyncio.gather(*(loop.run_in_executor(state.pool, vision.warm_up) for _ in range(settings.workers)))
+        yield
+        state.pool.shutdown(cancel_futures=True)
+
+    app = FastAPI(title="Album sự kiện", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.sessions = SessionStore(settings.session_ttl, settings.max_sessions)
+    app.state.index = FaceIndex(database.SessionLocal)
+    app.state.detect_limit = RateLimiter(settings.detect_per_minute)
+    app.state.search_limit = RateLimiter(settings.search_per_minute)
+    app.state.code_fail_limit = RateLimiter(20)
+    app.state.runner_sessions = SessionStore(settings.runner_session_ttl, 50000)
+    app.state.staff_sessions = SessionStore(settings.staff_session_ttl, 2000)
+    app.state.login_fail_limit = RateLimiter(settings.login_fail_per_minute)
+    app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
+    app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
+    app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024))
+
+    @app.middleware("http")
+    async def admin_host_only(request: Request, call_next):
+        """Có ADMIN_HOST: /admin chỉ mở ở tên miền đó; ở tên miền đó, "/" chuyển tới /admin."""
+        path = request.url.path
+        if settings.admin_host:
+            is_admin_path = path == "/admin" or path.startswith(("/admin/", "/api/admin/"))
+            allowed = admin.admin_host_allowed(request)
+            if is_admin_path and not allowed:
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
+            if path == "/" and allowed and (request.url.hostname or "").lower() == settings.admin_host.lower():
+                return RedirectResponse("/admin", status_code=302)
+            # trang nhân viên chỉ ở tên miền quản trị; QR cũ (tên miền công khai) vẫn dùng được nhờ chuyển hướng
+            if path == "/staff" and not allowed:
+                query = f"?{request.url.query}" if request.url.query else ""
+                return RedirectResponse(f"{staff_origin(request)}/staff{query}", status_code=302)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'")
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/static/admin/"):
+            # trang quản trị đổi thường xuyên: không để Cloudflare/trình duyệt giữ bản cũ hàng giờ
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.exception_handler(Busy)
+    async def busy_handler(_request, exc: Busy):
+        return JSONResponse({"detail": "Hệ thống đang đông, vui lòng chờ trong giây lát."},
+                            status_code=503, headers={"Retry-After": str(exc.retry_after)})
+
+    app.include_router(api)
+    app.include_router(admin.router)
+    app.mount("/media", ImmutableFiles(directory=settings.media_dir), name="media")
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/")
+    def home(request: Request):
+        landing = (STATIC / settings.landing_page).resolve()
+        if (settings.landing_event and "e" not in request.query_params
+                and landing.is_relative_to(STATIC.resolve()) and landing.is_file()):
+            return FileResponse(landing)
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/site")
+    def site():
+        """Trang chủ landing: sự kiện nào, và khối nào đang bật (ẩn/hiện bằng trang quản trị)."""
+        values = None
+        if settings.landing_event:
+            with database.SessionLocal() as db:
+                event_id = db.scalar(select(Event.id).where(Event.slug == settings.landing_event))
+            if event_id:
+                values = features.load(event_id)
+        return {"landing_event": settings.landing_event or None,
+                "public_url": settings.public_url.rstrip("/") or None,
+                "features": values or {key: True for key in features.FEATURES}}
+
+    @app.get("/runner")
+    def runner_page():
+        return FileResponse(STATIC / "runner.html")
+
+    @app.get("/staff")
+    def staff_page():
+        return FileResponse(STATIC / "staff.html")
+
+    @app.get("/admin")
+    def admin_page():
+        return FileResponse(STATIC / "admin" / "admin.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/health")
+    def health(request: Request):
+        return {"ok": True, "waiting": request.app.state.gate.waiting}
+
+    return app
+
+
+def new_pool():
+    return ProcessPoolExecutor(max_workers=settings.workers, initializer=vision.warm_up)
+
+
+def staff_origin(request: Request) -> str:
+    """Trang nhân viên (quét QR, phát đồ) nằm ở tên miền quản trị khi có ADMIN_HOST (Cloudflare luôn HTTPS)."""
+    if settings.admin_host:
+        return f"https://{settings.admin_host}"
+    return str(request.base_url).rstrip("/")
+
+
+def client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "?"
+    if settings.trust_proxy and peer in ("127.0.0.1", "::1"):
+        return request.headers.get("cf-connecting-ip") or peer
+    return peer
+
+
+def throttle(limiter: RateLimiter, request: Request):
+    wait = limiter.retry_after(client_ip(request))
+    if wait:
+        raise HTTPException(429, "Bạn thao tác quá nhanh, vui lòng chờ một chút.",
+                            headers={"Retry-After": str(wait)})
+
+
+def get_event(slug: str, request: Request) -> Event:
+    """Lấy sự kiện đang mở và kiểm tra mã truy cập (nếu có)."""
+    with database.SessionLocal() as db:
+        event = db.scalar(select(Event).where(Event.slug == slug, Event.is_active))
+    if not event:
+        raise HTTPException(404, "Không tìm thấy sự kiện.")
+    if event.access_code_hash:
+        failures, ip = request.app.state.code_fail_limit, client_ip(request)
+        code = unquote(request.headers.get("x-access-code", ""))[:100]
+        if failures.retry_after(ip, record=False):
+            raise HTTPException(429, "Nhập sai mã quá nhiều lần, hãy thử lại sau 1 phút.")
+        if not code or not verify_code(code, event.access_code_hash):
+            if code:
+                failures.retry_after(ip)
+            raise HTTPException(403, "Mã sự kiện không đúng.")
+    return event
+
+
+async def run_job(state, job):
+    """Chạy việc nặng trong process pool, qua hàng đợi Gate. Lỗi BadImage thành 400 cho người dùng."""
+    async with state.gate:
+        pool = state.pool
+        try:
+            return await asyncio.get_running_loop().run_in_executor(pool, job)
+        except vision.BadImage as exc:
+            raise HTTPException(400, str(exc)) from None
+        except BrokenProcessPool:
+            log.exception("Tiến trình nhận diện bị dừng, khởi tạo lại")
+            if state.pool is pool:
+                state.pool = new_pool()
+            raise Busy() from None
+
+
+def photo_json(event: Event, token: str, **extra):
+    base = f"/media/{event.id}/{token}"
+    download = (f"/api/events/{event.slug}/photos/{token}/original" if event.allow_original
+                else f"{base}_p.jpg")
+    return {"id": token, "thumb": f"{base}_t.jpg", "preview": f"{base}_p.jpg", "download": download, **extra}
+
+
+api = APIRouter(prefix="/api")
+
+
+@api.get("/events")
+def list_events():
+    with database.SessionLocal() as db:
+        counts = dict(db.execute(select(Photo.event_id, func.count()).where(Photo.status == "done")
+                                 .group_by(Photo.event_id)).all())
+        runner_counts = dict(db.execute(select(Runner.event_id, func.count()).group_by(Runner.event_id)).all())
+        confs = {c.event_id: c for c in db.scalars(select(EventSettings))}
+        events = db.scalars(select(Event).where(Event.is_active).order_by(Event.id.desc())).all()
+    return [{"slug": e.slug, "name": e.name, "kind": e.kind, "bib": e.bib_enabled,
+             "needs_code": bool(e.access_code_hash), "photos": counts.get(e.id, 0),
+             "runners": runner_counts.get(e.id, 0) > 0,
+             "terms": bool(e.id in confs and confs[e.id].terms),
+             "pickup": bool(e.id in confs and confs[e.id].staff_code_hash and settings.secret_key),
+             "features": features.load(e.id)}
+            for e in events]
+
+
+def require_feature(event: Event, key: str) -> None:
+    """Chức năng đang bị ban tổ chức tạm đóng thì chặn ở máy chủ, không chỉ ẩn trên giao diện."""
+    if not features.load(event.id)[key]:
+        name = "Tìm ảnh" if key == "photos" else "Chứng nhận"
+        raise HTTPException(403, f"{name} đang tạm đóng, ban tổ chức sẽ mở lại sau.")
+
+
+@api.post("/events/{slug}/detect")
+async def detect(request: Request, event: Event = Depends(get_event),
+                 file: UploadFile = File(), consent: bool = Form(False)):
+    """Bước 1: tìm các khuôn mặt (và số BIB) trong ảnh người dùng gửi lên."""
+    require_feature(event, "photos")
+    if not consent:
+        raise HTTPException(400, "Bạn cần đồng ý cho phép xử lý ảnh khuôn mặt.")
+    state = request.app.state
+    throttle(state.detect_limit, request)
+    data = await file.read()
+    job = partial(vision.analyze_upload, data, max_pixels=settings.max_upload_pixels,
+                  max_side=settings.selfie_max_side, max_faces=settings.max_faces_per_upload,
+                  bib_pattern=event.bib_pattern if event.bib_enabled else None)
+    result = await run_job(state, job)
+
+    encodings = [f["encoding"] for f in result["faces"]]
+    session = state.sessions.put({"event_id": event.id, "encodings": encodings})
+    return {"session": session,
+            "faces": [{"index": i, "crop": f["crop"]} for i, f in enumerate(result["faces"])],
+            "bibs": result["bibs"]}
+
+
+@api.post("/events/{slug}/search")
+def search(body: SearchRequest, request: Request, event: Event = Depends(get_event)):
+    """Bước 2: tìm ảnh có (các) khuôn mặt đã chọn."""
+    require_feature(event, "photos")
+    state = request.app.state
+    throttle(state.search_limit, request)
+    saved = state.sessions.get(body.session)
+    if not saved or saved["event_id"] != event.id:
+        raise HTTPException(410, "Phiên đã hết hạn, vui lòng tải ảnh lên lại.")
+    chosen = sorted(set(body.faces))
+    if any(i < 0 or i >= len(saved["encodings"]) for i in chosen):
+        raise HTTPException(400, "Khuôn mặt đã chọn không hợp lệ.")
+    queries = [saved["encodings"][i] for i in chosen]
+    found = state.index.search(event.id, queries, settings.match_threshold, settings.dlib_tolerance, body.mode)
+    total = len(found)
+    found = found[:settings.max_results]
+    with database.SessionLocal() as db:
+        tokens = dict(db.execute(select(Photo.id, Photo.token)
+                                 .where(Photo.id.in_([f[0] for f in found]), Photo.status == "done")).all())
+    return {"total": total, "results": [
+        photo_json(event, tokens[pid], people=[chosen[p] for p in people])
+        for pid, _score, people in found if pid in tokens]}
+
+
+@api.get("/events/{slug}/bib/{number}")
+def search_bib(number: str, request: Request, event: Event = Depends(get_event)):
+    require_feature(event, "photos")
+    throttle(request.app.state.search_limit, request)
+    if not event.bib_enabled:
+        raise HTTPException(404, "Sự kiện này không tìm theo số BIB.")
+    number = vision.normalize_bib(number)
+    if not re.fullmatch(r"[0-9A-Z]{1,16}", number):
+        raise HTTPException(400, "Số BIB không hợp lệ.")
+    stmt = (select(Photo.token).join(Bib, Bib.photo_id == Photo.id)
+            .where(Bib.event_id == event.id, Bib.number == number, Photo.status == "done")
+            .order_by(Photo.rel_path).limit(settings.max_results))
+    with database.SessionLocal() as db:
+        tokens = db.scalars(stmt).all()
+    return {"total": len(tokens), "results": [photo_json(event, t) for t in tokens]}
+
+
+@api.get("/events/{slug}/photos/{token}/original")
+def original(slug: str, token: str):
+    # Mở bằng thẻ <a> nên không gửi được header mã sự kiện; token ngẫu nhiên đóng vai trò chìa khoá.
+    with database.SessionLocal() as db:
+        row = db.execute(select(Event, Photo).join(Photo, Photo.event_id == Event.id)
+                         .where(Event.slug == slug, Event.is_active, Event.allow_original,
+                                Photo.token == token)).first()
+    if not row:
+        raise HTTPException(404, "Không tìm thấy ảnh.")
+    event, photo = row
+    root = Path(event.source_dir).resolve()
+    path = (root / photo.rel_path).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(404, "Không tìm thấy ảnh.")
+    return FileResponse(path, filename=path.name)
+
+
+def _time(value):
+    return value.isoformat(timespec="minutes") if value else None
+
+
+def load_settings(event: Event) -> EventSettings:
+    with database.SessionLocal() as db:
+        return db.get(EventSettings, event.id) or EventSettings(event_id=event.id)
+
+
+def terms_accepted(runner: Runner, conf: EventSettings) -> bool:
+    """Đã xác nhận đúng bản điều khoản hiện tại (sửa điều khoản thì phải xác nhận lại)."""
+    if not conf.terms:
+        return True
+    return bool(runner.terms_accepted_at and runner.terms_accepted_at >= conf.terms_updated_at)
+
+
+def load_profile(runner: Runner) -> RunnerProfile:
+    with database.SessionLocal() as db:
+        return db.get(RunnerProfile, runner.id) or RunnerProfile(runner_id=runner.id, event_id=runner.event_id)
+
+
+def runner_json(event: Event, runner: Runner):
+    conf = load_settings(event)
+    profile = load_profile(runner)
+    flags = features.load(event.id)
+    certificate = (f"/api/events/{event.slug}/certificates/{runner.certificate_token}"
+                   if runner.certificate_token and flags["certificate"] else None)
+    return {"full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
+            "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
+            "photo_at": _time(runner.photo_at), "certificate": certificate,
+            "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
+            "pickup_enabled": bool(conf.staff_code_hash and settings.secret_key),
+            "shirt_received_at": _time(runner.shirt_received_at), "proxy_name": profile.proxy_name,
+            "checked_in_at": _time(profile.checked_in_at), "features": flags}
+
+
+def get_runner(request: Request, event: Event = Depends(get_event),
+               x_runner_session: str = Header("", max_length=64)) -> tuple[Event, Runner]:
+    """VĐV đang đăng nhập (qua header X-Runner-Session) của đúng sự kiện này."""
+    saved = request.app.state.runner_sessions.get(x_runner_session) if x_runner_session else None
+    runner = None
+    if saved and saved["event_id"] == event.id:
+        with database.SessionLocal() as db:
+            runner = db.get(Runner, saved["runner_id"])
+    if not runner or runner.event_id != event.id:
+        raise HTTPException(401, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.")
+    return event, runner
+
+
+@api.post("/events/{slug}/runner/login")
+def runner_login(body: LoginRequest, request: Request, event: Event = Depends(get_event)):
+    state, ip = request.app.state, client_ip(request)
+    if state.login_fail_limit.retry_after(ip, record=False):
+        raise HTTPException(429, "Đăng nhập sai quá nhiều lần, hãy thử lại sau 1 phút.",
+                            headers={"Retry-After": "60"})
+    if body.id_number.strip():
+        id_number = runners.normalize_id_number(body.id_number)
+        if not id_number:
+            raise HTTPException(400, "Số CCCD gồm 12 chữ số (CMND cũ 9 chữ số).")
+        phone, birth, wrong = "", None, "Số CCCD không có trong danh sách vận động viên."
+    else:
+        id_number, phone = "", runners.normalize_phone(body.phone)
+        birth = runners.parse_birth_date(body.birth_date)
+        if not phone or not birth:
+            raise HTTPException(400, "Nhập số điện thoại và ngày sinh (ngày/tháng/năm, ví dụ 31/12/2000).")
+        wrong = "Số điện thoại hoặc ngày sinh không khớp với thông tin đăng ký."
+    with database.SessionLocal() as db:
+        found = runners.find_for_login(db, event.id, id_number, phone, birth)
+    if not found:
+        state.login_fail_limit.retry_after(ip)
+        raise HTTPException(403, wrong)
+    if len(found) > 1:
+        raise HTTPException(409, "Thông tin này trùng với nhiều vận động viên. Vui lòng liên hệ ban tổ chức.")
+    runner = found[0]
+    session = state.runner_sessions.put({"event_id": event.id, "runner_id": runner.id})
+    return {"session": session, "runner": runner_json(event, runner)}
+
+
+@api.get("/events/{slug}/runner/me")
+def runner_me(current=Depends(get_runner)):
+    return runner_json(*current)
+
+
+@api.post("/events/{slug}/runner/photo")
+async def runner_upload_photo(request: Request, current=Depends(get_runner), file: UploadFile = File()):
+    """VĐV gửi ảnh sau khi chạy xong để BTC ghép vào chứng nhận. Ảnh mới thay ảnh cũ."""
+    event, runner = current
+    require_feature(event, "certificate")
+    state = request.app.state
+    throttle(state.detect_limit, request)
+    job = partial(vision.normalize_photo, await file.read(), max_pixels=settings.max_upload_pixels,
+                  max_side=settings.runner_photo_max_side)
+    jpeg = await run_job(state, job)
+    token = secrets.token_urlsafe(16)
+    path = runners.photo_path(event.id, token)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(jpeg)
+    with database.SessionLocal.begin() as db:
+        saved = db.get(Runner, runner.id)
+        old, saved.photo_token, saved.photo_at = saved.photo_token, token, datetime.now()
+    if old:
+        runners.photo_path(event.id, old).unlink(missing_ok=True)
+    return runner_json(event, saved)
+
+
+@api.get("/events/{slug}/runner/terms")
+def runner_terms(current=Depends(get_runner)):
+    event, runner = current
+    conf = load_settings(event)
+    if not conf.terms:
+        raise HTTPException(404, "Sự kiện này chưa có điều khoản cam kết.")
+    return {"text": conf.terms, "updated_at": _time(conf.terms_updated_at),
+            "accepted": terms_accepted(runner, conf), "accepted_at": _time(runner.terms_accepted_at)}
+
+
+@api.post("/events/{slug}/runner/terms/accept")
+def runner_accept_terms(current=Depends(get_runner)):
+    event, runner = current
+    if not load_settings(event).terms:
+        raise HTTPException(404, "Sự kiện này chưa có điều khoản cam kết.")
+    with database.SessionLocal.begin() as db:
+        saved = db.get(Runner, runner.id)
+        saved.terms_accepted_at = datetime.now()
+    return runner_json(event, saved)
+
+
+@api.get("/events/{slug}/runner/qr")
+def runner_qr(request: Request, current=Depends(get_runner)):
+    """Mã QR nhận áo: là đường dẫn tới trang nhân viên, quét bằng camera điện thoại là mở được."""
+    event, runner = current
+    conf = load_settings(event)
+    if not (conf.staff_code_hash and settings.secret_key):
+        raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
+    if not terms_accepted(runner, conf):
+        raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
+    token = runners.pickup_token(event.id, runner.id)
+    url = f"{staff_origin(request)}/staff?e={event.slug}&t={token}"
+    return Response(vision.qr_svg(url), media_type="image/svg+xml")
+
+
+@api.get("/events/{slug}/runner/photo")
+def runner_photo(current=Depends(get_runner)):
+    event, runner = current
+    path = runners.photo_path(event.id, runner.photo_token) if runner.photo_token else None
+    if not path or not path.is_file():
+        raise HTTPException(404, "Bạn chưa gửi ảnh.")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+def get_staff(request: Request, event: Event = Depends(get_event),
+              x_staff_session: str = Header("", max_length=64)) -> Event:
+    saved = request.app.state.staff_sessions.get(x_staff_session) if x_staff_session else None
+    if not saved or saved["event_id"] != event.id:
+        raise HTTPException(401, "Phiên nhân viên đã hết hạn, vui lòng nhập lại mã nhân viên.")
+    return event
+
+
+@api.post("/events/{slug}/staff/login")
+def staff_login(body: StaffLogin, request: Request, event: Event = Depends(get_event)):
+    state, ip = request.app.state, client_ip(request)
+    conf = load_settings(event)
+    if not conf.staff_code_hash:
+        raise HTTPException(404, "Sự kiện này chưa mở phát áo.")
+    if state.login_fail_limit.retry_after(ip, record=False):
+        raise HTTPException(429, "Nhập sai quá nhiều lần, hãy thử lại sau 1 phút.", headers={"Retry-After": "60"})
+    if not body.code or not verify_code(body.code[:100], conf.staff_code_hash):
+        state.login_fail_limit.retry_after(ip)
+        raise HTTPException(403, "Mã nhân viên không đúng.")
+    return {"session": state.staff_sessions.put({"event_id": event.id})}
+
+
+def staff_find(event: Event, token: str = "", bib: str = "") -> Runner:
+    with database.SessionLocal() as db:
+        if token:
+            runner_id = runners.runner_id_from_token(event.id, token)
+            runner = db.get(Runner, runner_id) if runner_id else None
+        else:
+            number = vision.normalize_bib(bib)
+            runner = db.scalar(select(Runner).where(Runner.event_id == event.id, Runner.bib == number)) \
+                if number else None
+    if not runner or runner.event_id != event.id:
+        raise HTTPException(404, "Mã QR không hợp lệ." if token else "Không có VĐV với số BIB này.")
+    return runner
+
+
+def staff_json(event: Event, runner: Runner):
+    profile = load_profile(runner)
+    return {"full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
+            "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
+            "terms_accepted": terms_accepted(runner, load_settings(event)),
+            "shirt_received_at": _time(runner.shirt_received_at),
+            "proxy_name": profile.proxy_name, "proxy_phone": profile.proxy_phone,
+            "checked_in_at": _time(profile.checked_in_at),
+            "token": runners.pickup_token(event.id, runner.id)}
+
+
+@api.get("/events/{slug}/staff/runner")
+def staff_runner(t: str = "", bib: str = "", event: Event = Depends(get_staff)):
+    return staff_json(event, staff_find(event, t[:64], bib[:32]))
+
+
+@api.get("/events/{slug}/staff/stats")
+def staff_stats(event: Event = Depends(get_staff)):
+    with database.SessionLocal() as db:
+        total, received = db.execute(select(func.count(Runner.id), func.count(Runner.shirt_received_at))
+                                     .where(Runner.event_id == event.id)).one()
+        checked_in = db.scalar(select(func.count(RunnerProfile.runner_id)).where(
+            RunnerProfile.event_id == event.id, RunnerProfile.checked_in_at.is_not(None)))
+    return {"total": total, "received": received, "checked_in": checked_in}
+
+
+@api.post("/events/{slug}/staff/pickup")
+def staff_pickup(body: HandoverRequest, event: Event = Depends(get_staff)):
+    """Đánh dấu đã nhận đồ. Một câu UPDATE có điều kiện để 2 máy quét cùng lúc không phát trùng."""
+    proxy_name, proxy_phone = " ".join(body.proxy_name.split()), runners.normalize_phone(body.proxy_phone)
+    if (proxy_name or body.proxy_phone.strip()) and not (proxy_name and re.fullmatch(r"0\d{9,10}", proxy_phone)):
+        raise HTTPException(400, "Nhận thay: cần họ tên và số điện thoại hợp lệ của người nhận.")
+    runner = staff_find(event, token=body.token)
+    runners.ensure_profile(runner)
+    with database.SessionLocal.begin() as db:
+        done = db.execute(update(Runner).where(Runner.id == runner.id, Runner.shirt_received_at.is_(None))
+                          .values(shirt_received_at=datetime.now())).rowcount
+        runner = db.get(Runner, runner.id)
+        if done:
+            profile = db.get(RunnerProfile, runner.id)
+            profile.proxy_name, profile.proxy_phone = proxy_name, proxy_phone if proxy_name else ""
+    if not done:
+        raise HTTPException(409, f"VĐV này đã nhận đồ lúc {_time(runner.shirt_received_at).replace('T', ' ')}.")
+    admin.log_action("quầy", "Phát đồ", f"{event.slug} BIB {runner.bib}" +
+                     (f", nhận thay: {proxy_name} ({proxy_phone})" if proxy_name else ""))
+    return staff_json(event, runner)
+
+
+@api.post("/events/{slug}/staff/undo")
+def staff_undo(body: PickupRequest, event: Event = Depends(get_staff)):
+    """Huỷ đánh dấu nhận đồ khi bấm nhầm."""
+    runner = staff_find(event, token=body.token)
+    runners.ensure_profile(runner)
+    with database.SessionLocal.begin() as db:
+        saved = db.get(Runner, runner.id)
+        saved.shirt_received_at = None
+        profile = db.get(RunnerProfile, runner.id)
+        profile.proxy_name = profile.proxy_phone = ""
+    admin.log_action("quầy", "Huỷ phát đồ", f"{event.slug} BIB {runner.bib}")
+    return staff_json(event, saved)
+
+
+@api.post("/events/{slug}/staff/checkin")
+def staff_checkin(body: PickupRequest, event: Event = Depends(get_staff)):
+    """Check-in chạy ngày Raceday. Cũng là UPDATE có điều kiện như phát đồ."""
+    runner = staff_find(event, token=body.token)
+    runners.ensure_profile(runner)
+    with database.SessionLocal.begin() as db:
+        done = db.execute(update(RunnerProfile).where(RunnerProfile.runner_id == runner.id,
+                                                      RunnerProfile.checked_in_at.is_(None))
+                          .values(checked_in_at=datetime.now())).rowcount
+        at = db.get(RunnerProfile, runner.id).checked_in_at
+    if not done:
+        raise HTTPException(409, f"VĐV này đã check-in lúc {_time(at).replace('T', ' ')}.")
+    admin.log_action("quầy", "Check-in", f"{event.slug} BIB {runner.bib}")
+    return staff_json(event, runner)
+
+
+@api.post("/events/{slug}/staff/checkin/undo")
+def staff_checkin_undo(body: PickupRequest, event: Event = Depends(get_staff)):
+    runner = staff_find(event, token=body.token)
+    runners.ensure_profile(runner)
+    with database.SessionLocal.begin() as db:
+        db.get(RunnerProfile, runner.id).checked_in_at = None
+    admin.log_action("quầy", "Huỷ check-in", f"{event.slug} BIB {runner.bib}")
+    return staff_json(event, runner)
+
+
+@api.get("/events/{slug}/certificates/{token}")
+def certificate(slug: str, token: str):
+    # Mở bằng thẻ <a> nên không gửi được header; token ngẫu nhiên đóng vai trò chìa khoá (như ảnh gốc).
+    with database.SessionLocal() as db:
+        row = db.execute(select(Event, Runner).join(Runner, Runner.event_id == Event.id)
+                         .where(Event.slug == slug, Event.is_active, Runner.certificate_token == token)).first()
+    if not row:
+        raise HTTPException(404, "Không tìm thấy chứng nhận.")
+    event, runner = row
+    require_feature(event, "certificate")
+    path = runners.cert_path(event.id, runner.certificate_file)
+    if not path.is_file():
+        raise HTTPException(404, "Không tìm thấy chứng nhận.")
+    return FileResponse(path, filename=f"chung-nhan-{runner.bib}{path.suffix}")
+
+
+app = create_app()

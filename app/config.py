@@ -1,0 +1,90 @@
+"""Cấu hình đọc từ file .env (xem .env.example)."""
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Database. DB_URL (nếu có) sẽ được ưu tiên, dùng cho test.
+    db_url: str = ""
+    db_host: str = "127.0.0.1"
+    db_port: int = 3306
+    db_user: str = "album"
+    db_password: str = ""
+    db_name: str = "album"
+
+    media_dir: Path = ROOT / "data" / "media"
+    # ảnh VĐV gửi lên và chứng nhận: không công khai qua /media
+    upload_dir: Path = ROOT / "data" / "uploads"
+    cert_dir: Path = ROOT / "data" / "certs"
+
+    # Chống nghẽn
+    workers: int = 2              # số tiến trình nhận diện chạy song song
+    max_queue: int = 60           # số yêu cầu được phép chờ
+    queue_timeout: float = 45     # giây chờ tối đa
+    max_upload_mb: float = 6
+    max_upload_pixels: int = 25_000_000
+    detect_per_minute: int = 60   # theo IP; wifi sự kiện thường chung 1 IP nên để rộng
+    search_per_minute: int = 240
+    session_ttl: int = 600
+    max_sessions: int = 3000
+    trust_proxy: bool = True      # tin header CF-Connecting-IP khi kết nối đến từ localhost
+
+    # Nhận diện
+    model_dir: Path = ROOT / "data" / "models"
+    match_threshold: float = 0.58  # cosine SFace tối thiểu để coi là cùng người; càng lớn càng khắt khe
+    dlib_tolerance: float = 0.5    # khoảng cách face_recognition tối đa; càng nhỏ càng khắt khe (thư viện: 0.6)
+    selfie_max_side: int = 1000
+    index_max_side: int = 1600
+    max_faces_per_upload: int = 8
+    max_results: int = 600
+
+    # Trang chủ riêng của một sự kiện (landing page). Có LANDING_EVENT thì "/" hiện trang này,
+    # còn trang tìm ảnh vẫn ở "/?e=<slug>".
+    landing_event: str = ""
+    landing_page: str = "hcmiu/landing.html"   # đường dẫn trong app/static
+
+    # Vận động viên
+    secret_key: str = ""              # ký mã QR nhận áo; manage.py ensure-secret tự tạo
+    runner_session_ttl: int = 12 * 3600
+    staff_session_ttl: int = 14 * 3600
+    runner_photo_max_side: int = 2560
+    login_fail_per_minute: int = 10   # theo IP, chống dò số điện thoại
+
+    # Email báo số BIB cho VĐV (manage.py send-emails). Gmail/Google Workspace: smtp.gmail.com, cổng 587,
+    # SMTP_PASSWORD là App Password. Cổng 465 thì đặt SMTP_SSL=true.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_ssl: bool = False
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""          # địa chỉ gửi
+    smtp_from_name: str = ""     # tên hiển thị; trống thì dùng tên sự kiện
+    smtp_reply_to: str = ""
+
+    # Trang quản trị. ADMIN_HOST đặt thì /admin chỉ mở ở tên miền đó (và localhost), tên miền khác trả 404.
+    admin_host: str = ""
+    public_url: str = ""   # địa chỉ trang người dùng (vd. https://run.iuoss.com), để trang quản trị dẫn link tới
+    admin_session_ttl: int = 12 * 3600
+
+    # Ảnh xuất ra
+    preview_max_side: int = 2048
+    thumb_max_side: int = 480
+
+    @property
+    def database_url(self):
+        if self.db_url:
+            return self.db_url
+        return URL.create(
+            "mysql+pymysql", username=self.db_user, password=self.db_password,
+            host=self.db_host, port=self.db_port, database=self.db_name,
+            query={"charset": "utf8mb4"},
+        )
+
+
+settings = Settings()

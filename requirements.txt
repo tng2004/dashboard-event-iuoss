@@ -1,0 +1,25 @@
+opencv-python-headless==4.14.0.94
+numpy==2.5.5
+Pillow==13.0.0
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.34
+pydantic-settings==2.16.3
+SQLAlchemy==2.1.9
+PyMySQL==1.2.4
+cryptography==50.0.2
+click==8.5.1
+# face_recognition: dùng bản dlib dựng sẵn, không cần Visual Studio
+dlib-bin==20.0.1.post1
+face_recognition_models==0.3.0
+setuptools==80.10.2  # face_recognition_models còn dùng pkg_resources (bị bỏ từ setuptools 81)
+# đọc số BIB
+onnxruntime==1.32.0
+pyclipper==1.4.0
+shapely==2.2.0
+six==1.17.0
+tqdm==4.70.1
+PyYAML==6.0.4
+# test
+pytest==9.2.0
+httpx==0.29.0
