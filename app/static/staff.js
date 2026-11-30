@@ -116,7 +116,7 @@ function render(runner, scroll = true) {
     : given ? `Đã phát lúc ${when(runner.medal_given_at)}` : "Có, chưa phát";
   const badge = $("r-medal-badge");
   badge.textContent = !runner.medal ? "Không có huy chương"
-    : `Có huy chương ${runner.distance || ""}${given ? " · đã phát" : ""}`.replace(/\s+/g, " ");
+    : `Có huy chương${given ? " · đã phát" : ""}`;
   badge.className = `medal-badge ${!runner.medal ? "no" : given ? "done" : "yes"}`;
   $("medal-give").hidden = !runner.medal || given;
   $("medal-undo").hidden = !given;
