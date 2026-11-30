@@ -407,4 +407,64 @@ $("cert-by-id").onclick = () => certLoginBy(false);
 $("cert-by-phone").onclick = () => certLoginBy(true);
 $("c-logout").onclick = () => { logoutRunner(); status("Đã đăng xuất."); };
 
+/* ---------- Không gian Runner ngay trên màn hình đầu ----------
+   Bấm "Không gian Runner": khối đồng hồ trượt sang trái, ô đăng nhập hiện bên phải. Đăng nhập xong thì
+   lưu phiên (dùng chung với trang /runner) rồi mở thẳng Không gian Runner. Đã đăng nhập thì đi thẳng. */
+const cover = document.querySelector(".cover");
+let rlByPhone = false;
+function setLoginOpen(open) {
+  cover.classList.toggle("is-login", open);
+  $("rl").inert = !open;
+  $("rl").setAttribute("aria-hidden", String(!open));
+}
+function openRunnerLogin() {
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  setLoginOpen(true);
+  setTimeout(() => (rlByPhone ? $("rl-phone") : $("rl-id")).focus({ preventScroll: true }), 650);
+}
+function closeRunnerLogin() {
+  if (!cover.classList.contains("is-login")) return;
+  setLoginOpen(false);
+  document.querySelector(".portal-card").focus({ preventScroll: true });
+}
+for (const link of document.querySelectorAll(".runner-link:not(#c-upload)")) {
+  link.addEventListener("click", (e) => {
+    if (!event_ || runnerSession) return;   // chưa tải xong / đã đăng nhập: mở trang Runner như link thường
+    e.preventDefault();
+    openRunnerLogin();
+  });
+}
+$("rl-back").onclick = closeRunnerLogin;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeRunnerLogin(); });
+function rlLoginBy(phone) {
+  rlByPhone = phone;
+  setPressed([$("rl-by-id"), $("rl-by-phone")], phone ? $("rl-by-phone") : $("rl-by-id"));
+  $("rl-id-box").hidden = phone;
+  $("rl-phone-box").hidden = !phone;
+  $("rl-id").required = !phone;
+  $("rl-phone").required = phone;
+  $("rl-birth").required = phone;
+}
+$("rl-by-id").onclick = () => rlLoginBy(false);
+$("rl-by-phone").onclick = () => rlLoginBy(true);
+$("rl-form").onsubmit = (e) => {
+  e.preventDefault();
+  if (!event_) { status("Sự kiện chưa mở trên hệ thống.", true); return; }
+  run(async () => {
+    const data = await api(eventUrl("/runner/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rlByPhone
+        ? { phone: $("rl-phone").value.trim(), birth_date: $("rl-birth").value.trim() }
+        : { id_number: $("rl-id").value.trim() }),
+    });
+    runnerSession = data.session;
+    store("runner", runnerSession);
+    $("rl-id").value = "";
+    cover.classList.add("is-leaving");
+    await sleep(420);
+    location.href = "/runner";
+  });
+};
+
 run(start);
