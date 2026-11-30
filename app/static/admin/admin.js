@@ -722,6 +722,80 @@ $("smtp-port").onchange = () => {
   if ($("smtp-port").value === "465") $("smtp-ssl").checked = true;
   if ($("smtp-port").value === "587") $("smtp-ssl").checked = false;
 };
+/* ---------- Mẫu email báo số BIB (chỉ Quản trị viên) ---------- */
+let tplTimer = 0;
+let lastTplBox = null;   // ô (tiêu đề / nội dung) đang soạn gần nhất, để chèn trường vào đúng chỗ con trỏ
+async function loadTemplate() {
+  const t = await api("/mail-template");
+  $("tpl-subject").value = t.subject;
+  $("tpl-body").value = t.body;
+  $("tpl-state").textContent = t.custom ? "Mẫu đã soạn" : "Mẫu mặc định";
+  $("tpl-state").className = "tag " + (t.custom ? "ok" : "");
+  $("tpl-fields").replaceChildren(...t.fields.map((f) => {
+    const chip = el("button", { type: "button", class: "chip", title: f.label }, `{${f.key}}`);
+    chip.onclick = () => insertField(`{${f.key}}`);
+    return chip;
+  }));
+  $("tpl-result").hidden = true;
+  await previewTemplate();
+}
+function insertField(text) {
+  const box = lastTplBox || $("tpl-body");
+  const start = box.selectionStart ?? box.value.length;
+  box.setRangeText(text, start, box.selectionEnd ?? start, "end");
+  box.focus();
+  schedulePreview();
+}
+async function previewTemplate() {
+  try {
+    const p = await api("/mail-template/preview", { json: { subject: $("tpl-subject").value, body: $("tpl-body").value } });
+    $("tpl-p-subject").textContent = p.subject;
+    $("tpl-p-body").textContent = p.body;
+    $("tpl-error").hidden = true;
+  } catch (error) {
+    $("tpl-error").textContent = error.message;
+    $("tpl-error").hidden = false;
+  }
+}
+function schedulePreview() {
+  clearTimeout(tplTimer);
+  tplTimer = setTimeout(previewTemplate, 400);
+}
+for (const id of ["tpl-subject", "tpl-body"]) $(id).addEventListener("focus", () => { lastTplBox = $(id); });
+$("tpl-subject").oninput = schedulePreview;
+$("tpl-body").oninput = schedulePreview;
+$("tpl-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    await api("/mail-template", { method: "PUT", json: { subject: $("tpl-subject").value, body: $("tpl-body").value } });
+    toast("Đã lưu mẫu email.");
+    await loadTemplate();
+  });
+};
+$("tpl-reset").onclick = (e) => {
+  busy(e.currentTarget, async () => {
+    await api("/mail-template", { method: "DELETE" });
+    toast("Đã khôi phục mẫu mặc định.");
+    await loadTemplate();
+  });
+};
+$("tpl-test").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const box = $("tpl-result");
+    const to = $("tpl-to").value.trim();
+    try {
+      await api("/mail-template/test", { json: { to, subject: $("tpl-subject").value, body: $("tpl-body").value } });
+      box.className = "result-box";
+      box.textContent = `Đã gửi mẫu thử tới ${to}. Kiểm tra hộp thư (cả mục Spam).`;
+    } catch (error) {
+      box.className = "result-box err";
+      box.textContent = error.message;
+    }
+    box.hidden = false;
+  });
+};
+
 $("smtp-test").onsubmit = (e) => {
   e.preventDefault();
   busy(e.submitter, async () => {
@@ -981,7 +1055,7 @@ const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
   runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: loadTerms,
-  admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: loadSmtp, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
+  admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };
 

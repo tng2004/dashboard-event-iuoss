@@ -821,6 +821,24 @@ def test_waiver_and_smtp_admin_only(client, monkeypatch):
     assert client.post(f"{api}/smtp/test", headers=boss, json={"to": "nhan@example.com"}).status_code == 200
     assert sent == [("smtp.example.com", 465), ("btc@example.com", "app-password-bi-mat"), "nhan@example.com"]
     assert client.post(f"{api}/smtp/test", headers=boss, json={"to": "sai"}).status_code == 400
+
+    # mẫu email báo BIB: soạn trên dashboard, chỉ Quản trị viên
+    tpl = client.get(f"{api}/mail-template", headers=boss).json()
+    assert tpl["custom"] is False and "{bib}" in tpl["subject"] and {"ho_ten", "link"} <= {f["key"] for f in tpl["fields"]}
+    assert client.get(f"{api}/mail-template", headers=ops).status_code == 403
+    mine = {"subject": "BIB {bib} – {su_kien}", "body": "Chào {ho_ten},\nSố BIB: {bib}\nDấu {{ngoặc}}\n{link}"}
+    assert client.put(f"{api}/mail-template", headers=ops, json=mine).status_code == 403
+    preview = client.post(f"{api}/mail-template/preview", headers=boss, json=mine).json()
+    assert preview["subject"].startswith("BIB 3001") and "Dấu {ngoặc}" in preview["body"]
+    for bad in ({"body": "Chào {ten_la}"}, {"body": "Thiếu ngoặc {bib"}, {"subject": "  "}):
+        assert client.put(f"{api}/mail-template", headers=boss, json={**mine, **bad}).status_code == 400
+    assert client.put(f"{api}/mail-template", headers=boss, json=mine).json()["custom"] is True
+    assert mailer.load_template(None) == ("BIB {bib} – {su_kien}", mine["body"] + "\n")
+    sent.clear()
+    assert client.post(f"{api}/mail-template/test", headers=boss, json={**mine, "to": "nhan@example.com"}).status_code == 200
+    assert sent[-1] == "nhan@example.com"
+    assert client.delete(f"{api}/mail-template", headers=boss).json()["custom"] is False
+    assert mailer.load_template(None) == mailer.parse_template(mailer.DEFAULT_TEMPLATE)
     # dọn để test khác (dùng cấu hình .env) không bị ảnh hưởng
     with database.SessionLocal.begin() as db:
         db.query(AppSetting).delete()

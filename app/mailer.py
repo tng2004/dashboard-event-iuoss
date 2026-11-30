@@ -43,14 +43,72 @@ Ban tổ chức {su_kien}
 """
 
 
-def load_template(path: Path | None) -> tuple[str, str]:
-    """Mẫu email là văn bản UTF-8; dòng đầu "Tiêu đề: ..." (hoặc "Subject: ...") là tiêu đề."""
-    text = path.read_text("utf-8-sig") if path else DEFAULT_TEMPLATE
+# Các trường dùng được trong mẫu: {mã} -> mô tả (hiện trên trang quản trị).
+FIELDS = {
+    "ho_ten": "Họ tên VĐV", "bib": "Số BIB", "ten_bib": "Tên in trên BIB", "cu_ly": "Cự ly",
+    "size_ao": "Size áo", "doi_tuong": "Đối tượng", "email": "Email VĐV", "su_kien": "Tên giải",
+    "link": "Link đăng nhập Không gian Runner",
+}
+TEMPLATE_SUBJECT, TEMPLATE_BODY = "mail.subject", "mail.body"
+
+
+def parse_template(text: str) -> tuple[str, str]:
+    """Văn bản mẫu: dòng đầu "Tiêu đề: ..." (hoặc "Subject: ...") là tiêu đề, còn lại là nội dung."""
     first, _, body = text.lstrip().partition("\n")
     for prefix in ("Tiêu đề:", "Subject:"):
         if first.startswith(prefix):
             return first[len(prefix):].strip(), body.strip() + "\n"
     raise RunnerDataError('Dòng đầu của mẫu email phải là "Tiêu đề: ..."')
+
+
+def saved_template() -> tuple[str, str] | None:
+    """Mẫu đã soạn trên trang quản trị (bảng app_settings), chưa có thì None."""
+    with database.SessionLocal() as db:
+        subject, body = db.get(AppSetting, TEMPLATE_SUBJECT), db.get(AppSetting, TEMPLATE_BODY)
+    return (subject.value, body.value) if subject and body else None
+
+
+def load_template(path: Path | None) -> tuple[str, str]:
+    """Mẫu dùng để gửi: file truyền vào (--template), không có thì mẫu trên trang quản trị, rồi mẫu mặc định."""
+    if path:
+        return parse_template(path.read_text("utf-8-sig"))
+    return saved_template() or parse_template(DEFAULT_TEMPLATE)
+
+
+def sample_fields(event_name: str = "HCMIU Run 2026", slug: str = "") -> "_Fields":
+    """Dữ liệu mẫu để xem trước / gửi thử, không dùng thông tin VĐV thật."""
+    try:
+        link = portal_link(slug or settings.landing_event or "su-kien")
+    except RunnerDataError:
+        link = "https://.../runner?e=" + (slug or "su-kien")
+    return _Fields(ho_ten="Nguyễn Văn An", bib="3001", ten_bib="AN NGUYEN", cu_ly="6 km", size_ao="M",
+                   doi_tuong="Sinh viên", email="vandong.vien@example.com", su_kien=event_name, link=link)
+
+
+def check_template(subject: str, body: str) -> tuple[str, str]:
+    """Chuẩn hoá và thử điền dữ liệu mẫu; lỗi (trường lạ, ngoặc {} lẻ) báo bằng RunnerDataError."""
+    subject, body = " ".join(subject.split()), body.replace("\r\n", "\n").strip() + "\n"
+    if not subject or not body.strip():
+        raise RunnerDataError("Mẫu email cần có tiêu đề và nội dung.")
+    render(subject, body, sample_fields())
+    return subject, body
+
+
+def save_template(subject: str, body: str) -> tuple[str, str]:
+    subject, body = check_template(subject, body)
+    with database.SessionLocal.begin() as db:
+        db.merge(AppSetting(key=TEMPLATE_SUBJECT, value=subject))
+        db.merge(AppSetting(key=TEMPLATE_BODY, value=body))
+    return subject, body
+
+
+def reset_template() -> None:
+    """Bỏ mẫu đã soạn, quay về mẫu mặc định."""
+    with database.SessionLocal.begin() as db:
+        for key in (TEMPLATE_SUBJECT, TEMPLATE_BODY):
+            row = db.get(AppSetting, key)
+            if row:
+                db.delete(row)
 
 
 def portal_link(slug: str) -> str:
@@ -90,7 +148,13 @@ def recipients(slug: str, resend: bool = False, bibs: list[str] | None = None, l
 
 
 def render(subject: str, body: str, values: _Fields) -> tuple[str, str]:
-    return subject.format_map(values), body.format_map(values)
+    try:
+        return subject.format_map(values), body.format_map(values)
+    except RunnerDataError:   # trường lạ: _Fields đã báo rõ tên trường
+        raise
+    except (ValueError, IndexError, AttributeError) as exc:
+        raise RunnerDataError("Mẫu email có dấu { } không hợp lệ. Trường viết dạng {ho_ten}; "
+                              "muốn hiện dấu ngoặc nhọn thì viết {{ hoặc }}.") from exc
 
 
 def export_csv(slug: str, out: Path) -> int:
@@ -173,6 +237,27 @@ def send_test(to: str, conf: dict | None = None) -> None:
     msg["From"] = formataddr((conf["from_name"] or "HCMIU Run", conf["from"]))
     msg["To"] = to
     msg.set_content("Cấu hình SMTP hoạt động. Hệ thống đã sẵn sàng gửi email cho vận động viên.\n")
+    server = _connect(conf)
+    try:
+        server.send_message(msg)
+    finally:
+        try:
+            server.quit()
+        except smtplib.SMTPException:
+            pass
+
+
+def send_sample(to: str, subject: str, body: str) -> None:
+    """Gửi thử mẫu email (điền dữ liệu mẫu) tới một địa chỉ."""
+    title, text = render(*check_template(subject, body), sample_fields())
+    conf = smtp_config()
+    msg = EmailMessage()
+    msg["Subject"] = "[Thử] " + title
+    msg["From"] = formataddr((conf["from_name"] or "HCMIU Run", conf["from"]))
+    msg["To"] = to
+    if conf["reply_to"]:
+        msg["Reply-To"] = conf["reply_to"]
+    msg.set_content(text)
     server = _connect(conf)
     try:
         server.send_message(msg)

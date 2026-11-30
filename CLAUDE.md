@@ -54,7 +54,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/admin.py`, `app/static/admin/` | Trang quản trị `/admin` (tông màu HCMIU Run): tổng quan, phát áo, VĐV (tìm/sửa/xuất CSV), nhập CSV, gán chứng nhận, sự kiện, điều khoản + mã phát áo, tài khoản admin, nhật ký |
 | `app/permissions.py` | Quyền admin, vai trò mặc định (`admin_roles`, `admin_user_roles`); endpoint dùng `Depends(need("quyền"))` |
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
-| `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`) |
+| `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
 | `manage.py` | CLI quản trị |
 
 ## Ràng buộc cần giữ

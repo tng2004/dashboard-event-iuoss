@@ -335,9 +335,10 @@ def main():
                                 "CCCD, Ngày sinh, Email, Đối tượng")
     p.set_defaults(func=import_runners)
 
-    p = sub.add_parser("send-emails", help="gửi email báo số BIB và link Không gian Runner (qua SMTP trong .env)")
+    p = sub.add_parser("send-emails", help="gửi email báo số BIB và link Không gian Runner (SMTP và mẫu email khai báo trên dashboard)")
     p.add_argument("slug")
-    p.add_argument("--template", help='file văn bản UTF-8, dòng đầu "Tiêu đề: ...", trường {ho_ten} {bib} '
+    p.add_argument("--template", help='bỏ trống: dùng mẫu soạn trên dashboard (chưa soạn thì mẫu mặc định); '
+                                      'hoặc file văn bản UTF-8, dòng đầu "Tiêu đề: ...", trường {ho_ten} {bib} '
                                       '{ten_bib} {cu_ly} {size_ao} {doi_tuong} {su_kien} {link}')
     p.add_argument("--dry-run", action="store_true", help="chỉ đếm và in thử email đầu tiên, không gửi")
     p.add_argument("--resend", action="store_true", help="gửi cả cho người đã được gửi trước đó")

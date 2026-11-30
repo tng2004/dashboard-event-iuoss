@@ -324,3 +324,16 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
   border: 1px solid var(--line-2); background: var(--surface-2); color: inherit; font: inherit; cursor: pointer; }
 .pk-matches button:hover, .pk-matches button:focus-visible { border-color: var(--night); }
 .pk-matches span { color: var(--muted); font-size: 13px; }
+
+/* Mẫu email */
+.mail-tpl { margin-top: 18px; }
+.mail-tpl textarea { width: 100%; font: 14px/1.6 ui-monospace, Consolas, monospace; resize: vertical; }
+.tpl-fields { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 14px; }
+.tpl-fields > span:last-child { display: contents; }
+.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface-2);
+  color: inherit; font: 12.5px ui-monospace, Consolas, monospace; cursor: pointer; }
+.chip:hover { border-color: var(--night); }
+.tpl-preview { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface-2);
+  margin-bottom: 14px; max-height: 520px; overflow-y: auto; }
+.tpl-subject { margin: 0 0 10px; font-weight: 700; }
+.tpl-preview pre { margin: 0; white-space: pre-wrap; font: 14px/1.6 inherit; font-family: inherit; }

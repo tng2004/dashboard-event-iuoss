@@ -7,8 +7,8 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=7">
-  <script src="/static/admin/admin.js?v=13" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=8">
+  <script src="/static/admin/admin.js?v=14" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -380,6 +380,31 @@
               <button class="btn ghost">Gửi thử</button>
               <div id="smtp-result" class="result-box" hidden></div>
             </form>
+          </div>
+          <div class="grid-2 mail-tpl">
+            <form id="tpl-form" class="card">
+              <div class="card-head"><h3>Mẫu email báo số BIB</h3><span id="tpl-state" class="tag"></span></div>
+              <label class="field"><span>Tiêu đề</span><input id="tpl-subject" maxlength="300" required></label>
+              <label class="field"><span>Nội dung</span><textarea id="tpl-body" rows="18" maxlength="20000" required></textarea></label>
+              <div class="tpl-fields"><span class="muted small">Bấm để chèn trường:</span><span id="tpl-fields"></span></div>
+              <div class="row">
+                <button class="btn primary">Lưu mẫu</button>
+                <button type="button" id="tpl-reset" class="btn ghost">Khôi phục mẫu mặc định</button>
+              </div>
+            </form>
+            <div class="card">
+              <div class="card-head"><h3>Xem trước</h3><span class="muted small">dữ liệu mẫu</span></div>
+              <div id="tpl-preview" class="tpl-preview">
+                <p class="tpl-subject" id="tpl-p-subject"></p>
+                <pre id="tpl-p-body"></pre>
+              </div>
+              <div id="tpl-error" class="result-box err" hidden></div>
+              <form id="tpl-test" class="row">
+                <input id="tpl-to" class="grow" type="email" maxlength="200" placeholder="Email nhận thử" required>
+                <button class="btn ghost">Gửi thử mẫu</button>
+              </form>
+              <div id="tpl-result" class="result-box" hidden></div>
+            </div>
           </div>
         </section>
 

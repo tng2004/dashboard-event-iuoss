@@ -951,6 +951,78 @@ def put_smtp(body: SmtpBody, admin: AdminUser = Depends(need_system_admin)):
     return smtp_json(conf)
 
 
+class MailTemplate(BaseModel):
+    subject: str = Field(max_length=300)
+    body: str = Field(max_length=20000)
+
+
+class MailTemplateTest(MailTemplate):
+    to: str = Field(max_length=200)
+
+
+def template_json() -> dict:
+    from . import mailer
+    saved = mailer.saved_template()
+    subject, body = saved or mailer.parse_template(mailer.DEFAULT_TEMPLATE)
+    return {"subject": subject, "body": body, "custom": bool(saved),
+            "fields": [{"key": k, "label": v} for k, v in mailer.FIELDS.items()]}
+
+
+@router.get("/mail-template", dependencies=[Depends(need_system_admin)])
+def get_mail_template():
+    return template_json()
+
+
+@router.put("/mail-template")
+def put_mail_template(body: MailTemplate, admin: AdminUser = Depends(need_system_admin)):
+    from . import mailer
+    try:
+        mailer.save_template(body.subject, body.body)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Cập nhật mẫu email", body.subject[:200])
+    return template_json()
+
+
+@router.delete("/mail-template")
+def reset_mail_template(admin: AdminUser = Depends(need_system_admin)):
+    from . import mailer
+    mailer.reset_template()
+    log_action(admin.username, "Khôi phục mẫu email mặc định")
+    return template_json()
+
+
+@router.post("/mail-template/preview", dependencies=[Depends(need_system_admin)])
+def preview_mail_template(body: MailTemplate):
+    """Điền dữ liệu mẫu (không phải VĐV thật) để xem trước."""
+    from . import mailer
+    try:
+        subject, text = mailer.render(*mailer.check_template(body.subject, body.body), mailer.sample_fields())
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"subject": subject, "body": text}
+
+
+@router.post("/mail-template/test")
+def test_mail_template(body: MailTemplateTest, admin: AdminUser = Depends(need_system_admin)):
+    import smtplib
+
+    from . import mailer
+    to = body.to.strip()
+    if not re.fullmatch(EMAIL, to):
+        raise HTTPException(400, "Email nhận thử không hợp lệ.")
+    try:
+        mailer.send_sample(to, body.subject, body.body)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except smtplib.SMTPAuthenticationError:
+        raise HTTPException(400, "Máy chủ SMTP từ chối đăng nhập: kiểm tra tài khoản và mật khẩu (Gmail cần App Password).") from None
+    except (smtplib.SMTPException, OSError) as exc:
+        raise HTTPException(400, f"Không gửi được: {exc}") from None
+    log_action(admin.username, "Gửi thử mẫu email", to)
+    return {"ok": True}
+
+
 @router.post("/smtp/test")
 def test_smtp(body: SmtpTest, admin: AdminUser = Depends(need_system_admin)):
     import smtplib
