@@ -432,10 +432,16 @@ function setLoginOpen(open) {
   $("rl").inert = !open;
   $("rl").setAttribute("aria-hidden", String(!open));
 }
+/* Mở khung đăng nhập: khung trượt vào, quay trọn 360° rồi mới hiện ô nhập thông tin. */
+let openTimer = 0;
 function openRunnerLogin() {
   window.scrollTo({ top: 0, behavior: "smooth" });
+  const card = $("rl-form");
+  card.classList.add("await-spin");
   setLoginOpen(true);
-  setTimeout(() => (rlByPhone ? $("rl-phone") : $("rl-id")).focus({ preventScroll: true }), 650);
+  clearTimeout(openTimer);
+  openTimer = setTimeout(() => spinSwap(card, () => card.classList.remove("await-spin"),
+    () => (rlByPhone ? $("rl-phone") : $("rl-id")).focus({ preventScroll: true })), 650);
 }
 function closeRunnerLogin() {
   if (!cover.classList.contains("is-login")) return;
