@@ -2,8 +2,9 @@
 
 const $ = (id) => document.getElementById(id);
 const MAX_SIDE = 2560;   // ảnh dùng cho chứng nhận nên giữ lớn hơn ảnh selfie tìm kiếm
-const slug = new URLSearchParams(location.search).get("e") || "";
-const base = `/api/events/${encodeURIComponent(slug)}/runner`;
+// /runner không có ?e= thì dùng sự kiện của trang chủ (LANDING_EVENT): link ngắn https://run.iuoss.com/runner
+let slug = new URLSearchParams(location.search).get("e") || "";
+let base = `/api/events/${encodeURIComponent(slug)}/runner`;
 let event_ = null;
 let accessCode = "";
 let session = "";
@@ -206,12 +207,16 @@ function logout() {
 }
 
 async function start() {
-  if (!slug) { location.href = "/"; return; }
   // về landing nếu đây là sự kiện của trang chủ, không thì về trang tìm ảnh của sự kiện
   const [site, events] = await Promise.all([
     api("/api/site").then((r) => r.json()).catch(() => ({})),
     api("/api/events").then((r) => r.json()),
   ]);
+  if (!slug && site.landing_event) {
+    slug = site.landing_event;
+    base = `/api/events/${encodeURIComponent(slug)}/runner`;
+  }
+  if (!slug) { location.href = "/"; return; }
   const home = site.landing_event === slug ? "/" : "/?e=" + encodeURIComponent(slug);
   $("back").href = home;
   $("back-logos").href = home;

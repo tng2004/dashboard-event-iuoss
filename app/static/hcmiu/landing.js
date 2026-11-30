@@ -352,10 +352,7 @@ async function start() {
     throw error;
   }
   applyFeatures(site.features || {});
-  slug = site.landing_event || "";
-  for (const link of document.querySelectorAll(".runner-link")) {
-    link.href = "/runner?e=" + encodeURIComponent(slug);
-  }
+  slug = site.landing_event || "";   // link .runner-link giữ "/runner": trang Runner tự lấy sự kiện của trang chủ
   const events = await api("/api/events");
   event_ = events.find((e) => e.slug === slug) || null;
   $("not-open").hidden = Boolean(event_);

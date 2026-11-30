@@ -121,7 +121,10 @@ def reset_template() -> None:
 def portal_link(slug: str) -> str:
     if not settings.public_url:
         raise RunnerDataError("Chưa đặt PUBLIC_URL trong .env (vd. https://run.iuoss.com) để tạo link đăng nhập.")
-    return f"{settings.public_url.rstrip('/')}/runner?e={quote(slug)}"
+    origin = settings.public_url.rstrip("/")
+    if slug == settings.landing_event:   # sự kiện của trang chủ: link ngắn, trang Runner tự hiểu
+        return f"{origin}/runner"
+    return f"{origin}/runner?e={quote(slug)}"
 
 
 class _Fields(dict):
