@@ -557,6 +557,27 @@ def test_admin_dashboard(client, monkeypatch):
                        headers=auth).json()["shirt_received_at"] is None
     assert client.get(f"{api}/events/adm/runners/701/photo", headers=auth).status_code == 404
 
+    # người nhận thay: hiện trong danh sách, lọc được, phát áo trên dashboard chỉ cho người đã khai báo
+    from datetime import datetime as _dt
+
+    from sqlalchemy import select
+
+    from app.db import Runner, RunnerProxy
+    pickup_701 = f"{api}/events/adm/runners/701/pickup"
+    assert client.post(pickup_701, params={"proxy": True}, headers=auth).status_code == 400
+    with database.SessionLocal.begin() as db:
+        r701 = db.scalar(select(Runner).where(Runner.bib == "701"))
+        db.add(RunnerProxy(runner_id=r701.id, event_id=r701.event_id, name="Ngô Mẹ", phone="0977000111",
+                           id_last4="9876", declared_at=_dt.now()))
+    listed = client.get(f"{api}/events/adm/runners", params={"status": "proxy"}, headers=auth).json()["results"]
+    assert [(r["bib"], r["proxy_declared"]["id_last4"]) for r in listed] == [("701", "9876")]
+    given = client.post(pickup_701, params={"proxy": True}, headers=auth).json()
+    assert (given["proxy_name"], given["proxy_phone"]) == ("Ngô Mẹ", "0977000111")
+    by_proxy = client.get(f"{api}/events/adm/runners", params={"status": "proxy_received"}, headers=auth).json()
+    assert [r["bib"] for r in by_proxy["results"]] == ["701"]
+    assert "Ngô Mẹ" in client.get(f"{api}/events/adm/runners.csv", headers=auth).content.decode("utf-8-sig")
+    client.post(pickup_701, params={"received": False}, headers=auth)
+
     # điều khoản, mã nhân viên, đóng sự kiện
     assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "  "}).status_code == 400
     assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "Cam kết."}).json()["text"] == "Cam kết."

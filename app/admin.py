@@ -363,7 +363,8 @@ def photo_errors(event: Event = Depends(admin_event)):
 
 # ---------- Vận động viên ----------
 
-RunnerFilter = Literal["all", "received", "not_received", "terms_pending", "photo", "no_photo", "cert", "no_cert"]
+RunnerFilter = Literal["all", "received", "not_received", "terms_pending", "photo", "no_photo", "cert", "no_cert",
+                       "proxy", "proxy_received"]
 
 
 def _profiles(db, rows) -> dict[int, RunnerProfile]:
@@ -417,6 +418,9 @@ def _runner_query(event: Event, conf: EventSettings | None, q: str, status: str)
         "not_received": Runner.shirt_received_at.is_(None),
         "photo": Runner.photo_token.is_not(None), "no_photo": Runner.photo_token.is_(None),
         "cert": Runner.certificate_file.is_not(None), "no_cert": Runner.certificate_file.is_(None),
+        "proxy": Runner.id.in_(select(RunnerProxy.runner_id).where(RunnerProxy.event_id == event.id)),
+        "proxy_received": Runner.id.in_(select(RunnerProfile.runner_id).where(
+            RunnerProfile.event_id == event.id, RunnerProfile.proxy_name != "")),
     }
     if status in filters:
         stmt = stmt.where(filters[status])
@@ -522,16 +526,23 @@ def edit_runner(bib: str, body: RunnerUpdate, event: Event = Depends(admin_event
 
 
 @router.post("/events/{slug}/runners/{bib}/pickup", dependencies=[Depends(need("pickup"))])
-def admin_pickup(bib: str, received: bool = True, event: Event = Depends(admin_event),
+def admin_pickup(bib: str, received: bool = True, proxy: bool = False, event: Event = Depends(admin_event),
                  admin: AdminUser = Depends(get_admin)):
-    """Đánh dấu hoặc huỷ đánh dấu đã nhận áo (khi nhân viên quên quét, hoặc bấm nhầm)."""
+    """Đánh dấu hoặc huỷ đánh dấu đã nhận áo (khi nhân viên quên quét, hoặc bấm nhầm).
+    proxy=True: phát cho người nhận thay mà VĐV đã khai báo trên Không gian Runner."""
     with database.SessionLocal.begin() as db:
         runner = _find_runner(db, event, bib)
         if received:
+            declared = db.get(RunnerProxy, runner.id) if proxy else None
+            if proxy and not declared:
+                raise HTTPException(400, "VĐV chưa khai báo người nhận thay: chỉ VĐV được nhận.")
             done = db.execute(update(Runner).where(Runner.id == runner.id, Runner.shirt_received_at.is_(None))
                               .values(shirt_received_at=datetime.now())).rowcount
             if not done:
                 raise HTTPException(409, "VĐV này đã nhận áo.")
+            if declared:
+                profile = runners.get_profile(db, runner)
+                profile.proxy_name, profile.proxy_phone = declared.name, declared.phone
         else:
             runner.shirt_received_at = None
             if profile := db.get(RunnerProfile, runner.id):
@@ -540,7 +551,8 @@ def admin_pickup(bib: str, received: bool = True, event: Event = Depends(admin_e
         db.refresh(runner)
         result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id),
                             db.get(RunnerProxy, runner.id))
-    log_action(admin.username, "Phát áo" if received else "Huỷ phát áo", f"{event.slug} BIB {result['bib']}")
+    log_action(admin.username, "Phát áo" if received else "Huỷ phát áo", f"{event.slug} BIB {result['bib']}" +
+               (f", nhận thay: {result['proxy_name']} ({result['proxy_phone']})" if received and result["proxy_name"] else ""))
     return result
 
 

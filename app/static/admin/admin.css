@@ -337,3 +337,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
   margin-bottom: 14px; max-height: 520px; overflow-y: auto; }
 .tpl-subject { margin: 0 0 10px; font-weight: 700; }
 .tpl-preview pre { margin: 0; white-space: pre-wrap; font: 14px/1.6 inherit; font-family: inherit; }
+
+/* Người nhận thay ở trang Phát áo */
+.pk-proxy { display: grid; gap: 4px; margin: 14px 0 4px; padding: 12px 14px; border-radius: 14px;
+  border: 1px solid var(--line-2); background: var(--surface-2); }
+.pk-proxy b { font-size: 17px; }
+.pk-proxy .check { margin: 8px 0 0; }

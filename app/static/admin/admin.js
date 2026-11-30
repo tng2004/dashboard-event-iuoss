@@ -348,6 +348,20 @@ function renderPickup(r) {
   $("pk-r-size").textContent = r.shirt_size || "—";
   $("pk-give").hidden = done;
   $("pk-undo").hidden = !done;
+  const d = r.proxy_declared;
+  const gotByProxy = done && r.proxy_name;
+  $("pk-proxy").hidden = !(d || gotByProxy);
+  $("pk-proxy-on").checked = false;
+  $("pk-proxy-check").hidden = done || !d;
+  if (gotByProxy) {
+    $("pk-proxy-label").textContent = "Đã phát cho người nhận thay";
+    $("pk-proxy-name").textContent = r.proxy_name;
+    $("pk-proxy-meta").textContent = r.proxy_phone;
+  } else if (d) {
+    $("pk-proxy-label").textContent = "VĐV đã uỷ quyền cho";
+    $("pk-proxy-name").textContent = d.name;
+    $("pk-proxy-meta").textContent = `${d.phone}${d.id_last4 ? ` · CCCD ••••${d.id_last4}` : ""} · khai báo ${when(d.declared_at)}`;
+  }
 }
 
 $("pk-form").onsubmit = (e) => {
@@ -385,8 +399,10 @@ function pickupMatches(results, total = 0) {
 async function setPickup(received, button) {
   await busy(button, async () => {
     try {
-      renderPickup(await api(evPath(`/runners/${enc(pickupCurrent.bib)}/pickup?received=${received}`), { json: {} }));
-      toast(received ? `Đã phát áo size ${pickupCurrent.shirt_size || ""} cho BIB ${pickupCurrent.bib}.` : "Đã huỷ xác nhận phát áo.");
+      const proxy = received && $("pk-proxy-on").checked;
+      const who = proxy ? ` (nhận thay: ${pickupCurrent.proxy_declared.name})` : "";
+      renderPickup(await api(evPath(`/runners/${enc(pickupCurrent.bib)}/pickup?received=${received}&proxy=${proxy}`), { json: {} }));
+      toast(received ? `Đã phát áo size ${pickupCurrent.shirt_size || ""} cho BIB ${pickupCurrent.bib}${who}.` : "Đã huỷ xác nhận phát áo.");
     } finally {
       await loadPickupCounts();
     }
@@ -394,6 +410,18 @@ async function setPickup(received, button) {
 }
 $("pk-give").onclick = (e) => setPickup(true, e.currentTarget);
 $("pk-undo").onclick = (e) => setPickup(false, e.currentTarget);
+
+/* Người nhận thay: người đã nhận (nếu đã phát) hoặc người VĐV khai báo uỷ quyền. */
+function proxyCell(r) {
+  if (r.proxy_name) {
+    return el("div", {}, el("div", { class: "strong", text: r.proxy_name }),
+      el("div", { class: "muted small", text: `${r.proxy_phone} · đã nhận thay` }));
+  }
+  const d = r.proxy_declared;
+  if (!d) return el("span", { class: "muted", text: "—" });
+  return el("div", {}, el("div", { class: "strong", text: d.name }),
+    el("div", { class: "muted small", text: `${d.phone}${d.id_last4 ? ` · CCCD ••••${d.id_last4}` : ""}` }));
+}
 
 /* ---------- Vận động viên ---------- */
 async function loadRunners() {
@@ -408,9 +436,10 @@ async function loadRunners() {
     el("td", { text: r.distance || "—" }), el("td", { class: "strong", text: r.shirt_size || "—" }), el("td", { text: r.phone }),
     el("td", {}, r.terms_accepted ? tag("Đã xác nhận", "ok") : tag("Chưa", "warn")),
     el("td", {}, yes(r.shirt_received_at, "Đã nhận", "Chưa")),
+    el("td", {}, proxyCell(r)),
     el("td", {}, yes(r.has_photo, "Đã gửi", "Chưa")),
     el("td", {}, yes(r.certificate, "Có", "Chưa"))))
-    : [el("tr", {}, el("td", { class: "empty-row", colspan: 9, text: "Không có VĐV phù hợp." }))]));
+    : [el("tr", {}, el("td", { class: "empty-row", colspan: 10, text: "Không có VĐV phù hợp." }))]));
   $("rn-total").textContent = `${n(data.total)} VĐV`;
   $("rn-page").textContent = `${data.page} / ${data.pages}`;
   $("rn-prev").disabled = data.page <= 1;

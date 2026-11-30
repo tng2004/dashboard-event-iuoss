@@ -7,8 +7,8 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=8">
-  <script src="/static/admin/admin.js?v=14" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=9">
+  <script src="/static/admin/admin.js?v=15" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -208,6 +208,12 @@
                 <dt>Cự ly</dt><dd id="pk-r-distance"></dd>
                 <dt>Điều khoản</dt><dd id="pk-r-terms"></dd>
               </dl>
+              <div id="pk-proxy" class="pk-proxy" hidden>
+                <span class="muted small" id="pk-proxy-label">VĐV đã uỷ quyền cho</span>
+                <b id="pk-proxy-name"></b>
+                <span id="pk-proxy-meta"></span>
+                <label class="check" id="pk-proxy-check"><input type="checkbox" id="pk-proxy-on"> Phát cho người nhận thay (đã đối chiếu CCCD: đúng họ tên và 4 số cuối)</label>
+              </div>
               <div class="size-box"><span>Size áo</span><b id="pk-r-size"></b></div>
               <button type="button" id="pk-give" class="btn dark block big">Xác nhận đã phát áo</button>
               <button type="button" id="pk-undo" class="btn ghost block">Huỷ xác nhận (bấm nhầm)</button>
@@ -229,13 +235,15 @@
                 <option value="no_photo">Chưa gửi ảnh</option>
                 <option value="cert">Có chứng nhận</option>
                 <option value="no_cert">Chưa có chứng nhận</option>
+                <option value="proxy">Có uỷ quyền nhận thay</option>
+                <option value="proxy_received">Đã phát cho người nhận thay</option>
               </select>
               <button class="btn primary">Lọc</button>
               <button type="button" id="rn-export" class="btn ghost"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
             </form>
             <div class="table-wrap">
               <table class="table hover">
-                <thead><tr><th>Số BIB</th><th>Họ tên</th><th>Cự ly</th><th>Size</th><th>Điện thoại</th><th>Điều khoản</th><th>Áo</th><th>Ảnh</th><th>Chứng nhận</th></tr></thead>
+                <thead><tr><th>Số BIB</th><th>Họ tên</th><th>Cự ly</th><th>Size</th><th>Điện thoại</th><th>Điều khoản</th><th>Áo</th><th>Người nhận thay</th><th>Ảnh</th><th>Chứng nhận</th></tr></thead>
                 <tbody id="rn-body"></tbody>
               </table>
             </div>
