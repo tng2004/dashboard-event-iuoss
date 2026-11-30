@@ -4,6 +4,9 @@ const $ = (id) => document.getElementById(id);
 const MAX_SIDE = 2560;   // ảnh dùng cho chứng nhận nên giữ lớn hơn ảnh selfie tìm kiếm
 // /runner không có ?e= thì dùng sự kiện của trang chủ (LANDING_EVENT): link ngắn https://run.iuoss.com/runner
 let slug = new URLSearchParams(location.search).get("e") || "";
+/* Sự kiện của trang chủ (/runner không có ?e=): đăng nhập ngay trên trang chủ, chưa đăng nhập thì chuyển về đó. */
+const fromLanding = !slug;
+const toLanding = () => location.replace("/#runner");
 let base = `/api/events/${encodeURIComponent(slug)}/runner`;
 let event_ = null;
 let accessCode = "";
@@ -203,6 +206,7 @@ async function render(runner) {
 function logout() {
   session = "";
   store("runner", "");
+  if (fromLanding) { toLanding(); return; }
   show("login");
 }
 
@@ -233,7 +237,11 @@ async function start() {
   accessCode = event_.needs_code ? stored("code") : "";
   if (event_.needs_code && !accessCode) { show("code"); return; }
   session = stored("runner");
-  if (!session) { show("login"); return; }
+  if (!session) {
+    if (fromLanding) { toLanding(); return; }
+    show("login");
+    return;
+  }
   try {
     await render(await (await api(`${base}/me`)).json());
   } catch { logout(); }

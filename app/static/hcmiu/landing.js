@@ -367,6 +367,12 @@ async function start() {
   $("not-open").hidden = Boolean(event_);
   syncButtons();
   if (event_) await loadRunner();
+  // đến từ link https://run.iuoss.com/runner (hoặc #runner): mở luôn khung đăng nhập Không gian Runner
+  if (location.hash === "#runner") {
+    history.replaceState(null, "", "/");
+    if (event_ && runnerSession) location.href = "/runner";
+    else if (event_) openRunnerLogin();
+  }
 }
 
 document.querySelectorAll("[data-km]").forEach((b) => { b.onclick = () => showCourse(b); });
