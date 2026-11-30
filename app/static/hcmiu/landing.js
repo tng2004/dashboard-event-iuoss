@@ -392,7 +392,7 @@ $("cert-login").onsubmit = (e) => {
         : { id_number: $("cert-id").value.trim() }),
     });
     runnerSession = data.session;
-    store("runner", runnerSession);   // dùng chung với trang Cổng vận động viên
+    store("runner", runnerSession);   // dùng chung với trang Không gian Runner
     $("cert-id").value = "";
     showCert(data.runner);
   });

@@ -1,4 +1,4 @@
-"""Email cho VĐV: báo số BIB và mời đăng nhập Cổng vận động viên. Gửi qua SMTP hoặc xuất CSV để tự gửi."""
+"""Email cho VĐV: báo số BIB và mời đăng nhập Không gian Runner. Gửi qua SMTP hoặc xuất CSV để tự gửi."""
 import csv
 import logging
 import smtplib
@@ -31,7 +31,7 @@ Cảm ơn bạn đã đăng ký tham gia {su_kien}. Thông tin của bạn:
   • Cự ly: {cu_ly}
   • Size áo: {size_ao}
 
-Mời bạn đăng nhập Cổng vận động viên để:
+Mời bạn đăng nhập Không gian Runner để:
   1. Đọc và xác nhận đơn miễn trừ trách nhiệm (bắt buộc trước khi nhận đồ và thi đấu)
   2. Lấy thẻ VĐV có mã QR để nhận racekit và check-in ngày Raceday
 

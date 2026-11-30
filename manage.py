@@ -333,7 +333,7 @@ def main():
                                 "CCCD, Ngày sinh, Email, Đối tượng")
     p.set_defaults(func=import_runners)
 
-    p = sub.add_parser("send-emails", help="gửi email báo số BIB và link Cổng VĐV (qua SMTP trong .env)")
+    p = sub.add_parser("send-emails", help="gửi email báo số BIB và link Không gian Runner (qua SMTP trong .env)")
     p.add_argument("slug")
     p.add_argument("--template", help='file văn bản UTF-8, dòng đầu "Tiêu đề: ...", trường {ho_ten} {bib} '
                                       '{ten_bib} {cu_ly} {size_ao} {doi_tuong} {su_kien} {link}')
