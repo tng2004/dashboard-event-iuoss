@@ -33,6 +33,7 @@ Vận động viên:
 .\.venv\Scripts\python.exe manage.py add-admin <tên> [--name "Họ tên"]      # tạo tài khoản /admin hoặc đặt lại mật khẩu (nhập ẩn)
 .\.venv\Scripts\python.exe manage.py add-admin <tên> --link                 # in link dùng 1 lần, 30 phút, để tự đặt mật khẩu trên web
 .\.venv\Scripts\python.exe manage.py list-admins
+.\.venv\Scripts\python.exe manage.py watch-data <slug> [--out D:\HCMIU-Run-Data] [--every 60] [--once]  # chạy ngầm: xuất nhat-ky.csv, tinh-trang-vdv.csv, tong-hop.csv để tổng hợp bằng Excel (app/datawatch.py)
 ```
 
 Trang quản trị: tài khoản trong bảng `admin_users` (mật khẩu băm scrypt, ít nhất 8 ký tự), phiên trong RAM qua header `X-Admin-Session`, mọi thao tác ghi vào `admin_logs`. Endpoint admin dùng `Depends(get_admin)`/`Depends(admin_event)` (thấy cả sự kiện đã đóng). Khi đặt `ADMIN_HOST` (hiện là `run-dashboard.iuoss.com`), middleware trả 404 cho `/admin` và `/api/admin/*` ở tên miền khác; `localhost` chỉ được chấp nhận khi không có header `CF-Connecting-IP`. `PUBLIC_URL` là tên miền người dùng để trang admin dẫn link. Xoá sự kiện không có trên web (chỉ `delete-event`).

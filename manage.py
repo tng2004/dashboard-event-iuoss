@@ -12,6 +12,21 @@ from pathlib import Path
 from app.config import ROOT, settings
 
 
+def watch_data(args):
+    """Xuất nhật ký + tình trạng VĐV + tổng hợp ra thư mục, cập nhật mỗi --every giây (--once: một lần)."""
+    from app import datawatch
+    from app import db
+
+    db.init_db()
+    out = Path(args.out)
+    if args.once:
+        r = datawatch.export_once(args.slug, out)
+        print(f"Đã xuất vào {out}: nhật ký {r['logs']} dòng, VĐV {r['runners']} dòng")
+        return
+    print(f"Chạy ngầm: cập nhật {out} mỗi {args.every:g} giây (Ctrl+C để dừng)", flush=True)
+    datawatch.watch(args.slug, out, args.every)
+
+
 def setup_mysql(args):
     """Tạo database + user riêng cho app bằng tài khoản root, rồi ghi vào .env."""
     import pymysql
@@ -351,6 +366,13 @@ def main():
     p.add_argument("slug")
     p.add_argument("--out", required=True)
     p.set_defaults(func=export_mail)
+
+    p = sub.add_parser("watch-data", help="chạy ngầm: xuất nhật ký, tình trạng VĐV và tổng hợp ra CSV, cập nhật định kỳ")
+    p.add_argument("slug")
+    p.add_argument("--out", default=r"D:\HCMIU-Run-Data", help=r"thư mục ghi file (mặc định D:\HCMIU-Run-Data)")
+    p.add_argument("--every", type=float, default=60, help="số giây giữa 2 lần cập nhật (mặc định 60)")
+    p.add_argument("--once", action="store_true", help="xuất một lần rồi thoát")
+    p.set_defaults(func=watch_data)
 
     p = sub.add_parser("set-terms", help="đặt điều khoản cam kết từ file văn bản UTF-8")
     p.add_argument("slug")

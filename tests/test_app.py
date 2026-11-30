@@ -994,3 +994,26 @@ def test_rush_cache_and_lanes():
         assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [200, 200]
 
     asyncio.run(scenario())
+
+
+def test_watch_data_export():
+    """Xuất dữ liệu chạy ngầm: nhật ký, tình trạng từng VĐV (có huy chương) và bảng tổng hợp theo cự ly."""
+    import csv
+
+    from app import datawatch
+    add_event("xuatdl", TMP, kind="run")
+    import_runners("xuatdl", ("Số BIB,Họ tên,SĐT,Cự ly,Đối tượng,Email\n"
+                              "3001,Lê A,0911000001,3 km,Sinh viên · Có huy chương,a@x.vn\n"
+                              "6001,Lê B,0911000002,6 km,Sinh viên · Không huy chương,\n").encode())
+    out = TMP / "xuat-du-lieu"
+    r = datawatch.export_once("xuatdl", out)
+    assert r["runners"] == 2 and all(r["written"].values())
+    rows = list(csv.reader((out / "tinh-trang-vdv.csv").open(encoding="utf-8-sig")))
+    assert rows[0] == datawatch.RUNNER_HEADER
+    col = rows[0].index("Huy chương")
+    assert {row[0]: row[col] for row in rows[1:]} == {"3001": "Có", "6001": "Không"}
+    assert rows[1][rows[0].index("Số điện thoại")] == "'0911000001"
+    summary = {row[0]: row[1:] for row in csv.reader((out / "tong-hop.csv").open(encoding="utf-8-sig")) if row}
+    assert summary["Chỉ số"] == ["Tất cả", "3 km", "6 km"] and summary["VĐV"] == ["2", "1", "1"]
+    assert summary["Có email"] == ["1", "1", "0"] and summary["Đăng ký huy chương"] == ["1", "1", "0"]
+    assert (out / "nhat-ky.csv").read_text("utf-8-sig").startswith("Thời gian,Tài khoản")
