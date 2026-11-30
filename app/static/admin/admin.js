@@ -317,16 +317,7 @@ async function loadOverview(quiet = false) {
     el("span", {}, el("b", { text: r.bib }), " · ", r.full_name),
     el("time", { text: when(r.at).slice(5) })))
     : [el("li", { class: "muted", text: "Chưa phát áo cho ai." })]));
-  const s = data.system;
-  $("ov-system").replaceChildren(
-    el("dt", { text: "Tiến trình nhận diện" }), el("dd", { text: `${s.workers} tiến trình` }),
-    el("dt", { text: "Đang chờ xử lý" }), el("dd", { text: `${s.waiting} / ${s.max_queue} yêu cầu` }),
-    el("dt", { text: "Trang chủ (landing)" }), el("dd", { text: s.landing_event || "không đặt" }),
-    el("dt", { text: "Tên miền quản trị" }), el("dd", { text: s.admin_host || "mọi tên miền" }),
-    el("dt", { text: "Khoá ký mã QR" }), el("dd", { text: s.secret_key ? "đã có" : "chưa có (chạy ensure-secret)" }),
-    el("dt", { text: "Cập nhật lúc" }), el("dd", { text: new Date().toLocaleTimeString("vi-VN") }));
 }
-$("ov-refresh").onclick = (e) => busy(e.currentTarget, () => loadOverview(true));
 
 /* ---------- Phát áo ---------- */
 async function loadPickupCounts() {
