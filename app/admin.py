@@ -119,23 +119,30 @@ class AdminLogin(BaseModel):
     password: str = Field(max_length=200)
 
 
-@router.post("/login")
-def login(body: AdminLogin, request: Request):
+def authenticate(username: str, password: str, request: Request) -> AdminUser:
+    """Kiểm tra tên đăng nhập + mật khẩu (dùng chung cho dashboard và trang quầy), có giới hạn sai."""
     state, ip = request.app.state, _ip(request)
-    username = body.username.strip().lower()
+    username = username.strip().lower()
     limiter = state.admin_fail_limit
     if limiter.retry_after(ip, record=False) or limiter.retry_after("u:" + username, record=False):
         raise HTTPException(429, "Đăng nhập sai quá nhiều lần, hãy thử lại sau 1 phút.", headers={"Retry-After": "60"})
     with database.SessionLocal() as db:
         admin = db.scalar(select(AdminUser).where(AdminUser.username == username))
     usable = admin and not admin.password_hash.startswith(SETUP_PREFIX)
-    ok = verify_password(body.password, admin.password_hash if usable else _DUMMY_HASH) and usable
+    ok = verify_password(password, admin.password_hash if usable else _DUMMY_HASH) and usable
     if not admin or not ok or not admin.is_active:
         limiter.retry_after(ip)
         limiter.retry_after("u:" + username)
         raise HTTPException(403, "Tên đăng nhập hoặc mật khẩu không đúng.")
     with database.SessionLocal.begin() as db:
         db.get(AdminUser, admin.id).last_login_at = datetime.now()
+    return admin
+
+
+@router.post("/login")
+def login(body: AdminLogin, request: Request):
+    state, ip = request.app.state, _ip(request)
+    admin = authenticate(body.username, body.password, request)
     log_action(admin.username, "Đăng nhập", ip)
     session = state.admin_sessions.put({"admin_id": admin.id})
     return {"session": session, "admin": admin_json(admin)}
@@ -237,7 +244,7 @@ def event_stats(db, events: list[Event]) -> list[dict]:
             "runner_photos": uploads.get(e.id, 0),
             "certificates": certs.get(e.id, 0), "has_terms": has_terms, "terms_accepted": accepted,
             "terms_updated_at": _time(conf.terms_updated_at) if has_terms else None,
-            "pickup_enabled": bool(conf and conf.staff_code_hash and settings.secret_key),
+            "pickup_enabled": features.pickup_ready(e.id, conf),
             "landing": e.slug == settings.landing_event,
         })
     return out
@@ -584,15 +591,15 @@ class TermsRequest(BaseModel):
     text: str = Field(max_length=30000)
 
 
-class CodeRequest(BaseModel):
-    code: str = Field(max_length=100)
+class PickupSwitch(BaseModel):
+    open: bool
 
 
 @router.get("/events/{slug}/terms", dependencies=[Depends(need("terms"))])
 def get_terms(event: Event = Depends(admin_event)):
     conf = _conf(event)
     return {"text": conf.terms if conf else "", "updated_at": _time(conf.terms_updated_at) if conf else None,
-            "staff_code": bool(conf and conf.staff_code_hash), "secret_key": bool(settings.secret_key)}
+            "pickup_open": features.pickup_ready(event.id, conf), "secret_key": bool(settings.secret_key)}
 
 
 @router.put("/events/{slug}/terms", dependencies=[Depends(need_system_admin)])
@@ -605,14 +612,15 @@ def put_terms(body: TermsRequest, event: Event = Depends(admin_event), admin: Ad
     return get_terms(event)
 
 
-@router.put("/events/{slug}/staff-code", dependencies=[Depends(need("terms"))])
-def put_staff_code(body: CodeRequest, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+@router.put("/events/{slug}/pickup", dependencies=[Depends(need("terms"))])
+def put_pickup(body: PickupSwitch, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Mở/đóng nhận racekit. Nhân viên quầy đăng nhập bằng tài khoản dashboard có quyền phát áo."""
     try:
-        runners.set_staff_code(event.slug, body.code)
+        runners.set_pickup(event.slug, body.open)
     except runners.RunnerDataError as exc:
         raise HTTPException(400, str(exc)) from None
-    log_action(admin.username, "Đổi mã nhân viên phát áo", event.slug)
-    return {"ok": True}
+    log_action(admin.username, "Mở nhận racekit" if body.open else "Đóng nhận racekit", event.slug)
+    return get_terms(event)
 
 
 # ---------- Tài khoản admin và nhật ký ----------

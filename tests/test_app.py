@@ -32,13 +32,13 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db as database  # noqa: E402
 from app import vision  # noqa: E402
-from app.db import Event, Face, Photo  # noqa: E402
+from app.db import AdminLog, Event, Face, Photo  # noqa: E402
 from app.indexer import index_event  # noqa: E402
 from app.limits import Busy, Gate, RateLimiter, SessionStore  # noqa: E402
 from app.main import app  # noqa: E402
 from app.matcher import FaceIndex, _distinct  # noqa: E402
 from app.runners import (RunnerDataError, assign_certificates, export_photos, import_runners,  # noqa: E402
-                         normalize_id_number, parse_birth_date, set_staff_code, set_terms)
+                         normalize_id_number, parse_birth_date, set_pickup, set_terms)
 from app.security import hash_code, verify_code  # noqa: E402
 
 FACES = Path(os.environ.get("TEST_FACES_DIR", "__none__"))
@@ -311,12 +311,22 @@ def test_terms_qr_and_shirt_pickup(client):
     me = client.get(f"{runner_url}/me", headers=auth).json()
     assert (me["has_terms"], me["terms_accepted"], me["pickup_enabled"]) == (False, True, False)
     assert client.get(f"{runner_url}/qr", headers=auth).status_code == 404
-    assert client.post(f"{staff_url}/login", json={"code": "x"}).status_code == 404
+    assert client.post(f"{staff_url}/login", json={"username": "x", "password": "y"}).status_code == 404
+
+    # nhân viên quầy là tài khoản dashboard có quyền "pickup"
+    from sqlalchemy import func, select
+
+    from app.db import AdminRole, AdminUser, AdminUserRole
+    with database.SessionLocal.begin() as db:
+        roles = {r.name: r.id for r in db.scalars(select(AdminRole))}
+        for name, role in (("quaypk", "Nhân viên quầy"), ("xempk", "Chỉ xem")):
+            account = AdminUser(username=name, full_name=name.upper(), password_hash=hash_code("mat-khau-quay"))
+            db.add(account)
+            db.flush()
+            db.add(AdminUserRole(admin_id=account.id, role_id=roles[role]))
 
     set_terms("pickup", "1. Tôi tự chịu trách nhiệm về sức khoẻ.\n2. Tuân thủ hướng dẫn của BTC.")
-    with pytest.raises(RunnerDataError):
-        set_staff_code("pickup", "123")
-    set_staff_code("pickup", "quay-ao-1")
+    set_pickup("pickup", True)
     listed = {e["slug"]: e for e in client.get("/api/events").json()}["pickup"]
     assert (listed["runners"], listed["terms"], listed["pickup"]) == (True, True, True)
 
@@ -338,9 +348,14 @@ def test_terms_qr_and_shirt_pickup(client):
     token = link.split("t=")[1]
 
     # nhân viên
-    assert client.post(f"{staff_url}/login", json={"code": "sai-ma-roi"}).status_code == 403
+    staff_login = lambda u, p: client.post(f"{staff_url}/login", json={"username": u, "password": p})  # noqa: E731
+    assert staff_login("quaypk", "sai-mat-khau").status_code == 403
+    no_right = staff_login("xempk", "mat-khau-quay")
+    assert no_right.status_code == 403 and "quyền phát áo" in no_right.json()["detail"]
     assert client.get(f"{staff_url}/stats").status_code == 401
-    staff = {"X-Staff-Session": client.post(f"{staff_url}/login", json={"code": "quay-ao-1"}).json()["session"]}
+    logged = staff_login(" QUAYPK ", "mat-khau-quay").json()
+    assert logged["username"] == "quaypk"
+    staff = {"X-Staff-Session": logged["session"]}
     assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 0}
     found = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()
     assert (found["bib"], found["shirt_size"], found["terms_accepted"]) == ("501", "M", True)
@@ -381,6 +396,20 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.get(f"{runner_url}/me", headers=auth).json()["checked_in_at"]
     assert client.post(f"{staff_url}/checkin/undo", json={"token": token},
                        headers=staff).json()["checked_in_at"] is None
+    with database.SessionLocal() as db:   # nhật ký ghi tên tài khoản nhân viên
+        assert db.scalar(select(func.count()).select_from(AdminLog)
+                         .where(AdminLog.username == "quaypk", AdminLog.action == "Check-in")) == 1
+
+    # đóng nhận racekit hoặc khoá tài khoản thì phiên ở quầy dừng ngay
+    set_pickup("pickup", False)
+    assert client.get(f"{staff_url}/stats", headers=staff).status_code == 401
+    assert client.get(f"{runner_url}/qr", headers=auth).status_code == 404
+    set_pickup("pickup", True)
+    staff = {"X-Staff-Session": staff_login("quaypk", "mat-khau-quay").json()["session"]}
+    with database.SessionLocal.begin() as db:
+        db.scalar(select(AdminUser).where(AdminUser.username == "quaypk")).is_active = False
+    assert client.get(f"{staff_url}/stats", headers=staff).status_code == 401
+    assert staff_login("quaypk", "mat-khau-quay").status_code == 403
 
     # sửa điều khoản thì VĐV phải xác nhận lại
     set_terms("pickup", "Bản điều khoản mới.")
@@ -509,8 +538,10 @@ def test_admin_dashboard(client, monkeypatch):
     # điều khoản, mã nhân viên, đóng sự kiện
     assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "  "}).status_code == 400
     assert client.put(f"{api}/events/adm/terms", headers=auth, json={"text": "Cam kết."}).json()["text"] == "Cam kết."
-    assert client.put(f"{api}/events/adm/staff-code", headers=auth, json={"code": "123"}).status_code == 400
-    assert client.put(f"{api}/events/adm/staff-code", headers=auth, json={"code": "quay-so-2"}).status_code == 200
+    opened = client.put(f"{api}/events/adm/pickup", headers=auth, json={"open": True}).json()
+    assert opened["pickup_open"] is True
+    listed = {e["slug"]: e for e in client.get(f"{api}/overview", headers=auth).json()["events"]}
+    assert listed["adm"]["pickup_enabled"] is True
     pending = client.get(f"{api}/events/adm/runners", params={"status": "terms_pending"}, headers=auth).json()
     assert pending["total"] == 2
     assert client.patch(f"{api}/events/adm", headers=auth, json={"is_active": False}).status_code == 200
@@ -732,7 +763,7 @@ def test_waiver_and_smtp_admin_only(client, monkeypatch):
     assert client.get(f"{api}/me", headers=ops).json()["is_admin"] is False
 
     # Điều hành có quyền "terms" (mã phát áo) nhưng không sửa được đơn miễn trừ
-    assert client.put(f"{api}/events/wv/staff-code", headers=ops, json={"code": "quay-wv-1"}).status_code == 200
+    assert client.put(f"{api}/events/wv/pickup", headers=ops, json={"open": True}).status_code == 200
     denied = client.put(f"{api}/events/wv/terms", headers=ops, json={"text": "Bản của điều hành"})
     assert denied.status_code == 403 and "Quản trị viên" in denied.json()["detail"]
     assert client.put(f"{api}/events/wv/terms", headers=boss, json={"text": "Tôi tự chịu trách nhiệm."}).status_code == 200

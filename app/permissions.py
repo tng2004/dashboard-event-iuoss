@@ -6,7 +6,7 @@ from .db import AdminRole, AdminUser, AdminUserRole
 
 # mã quyền -> (tên hiển thị, nhóm). Thứ tự này là thứ tự hàng trong ma trận quyền.
 PERMISSIONS = {
-    "pickup": ("Phát áo / nhận đồ thủ công", "Vận hành"),
+    "pickup": ("Phát áo, check-in: dashboard và đăng nhập trang quầy", "Vận hành"),
     "runners.view": ("Xem danh sách và chi tiết VĐV", "Vận động viên"),
     "runners.edit": ("Sửa thông tin VĐV", "Vận động viên"),
     "runners.export": ("Xuất CSV danh sách VĐV (có số điện thoại)", "Vận động viên"),
@@ -14,7 +14,7 @@ PERMISSIONS = {
     "certs": ("Ảnh & chứng nhận: gán chứng nhận, xuất ảnh VĐV", "Dữ liệu"),
     "events": ("Tạo, sửa, đóng/mở sự kiện", "Hệ thống"),
     "landing": ("Bật/tắt chức năng, ẩn/hiện nội dung landing", "Hệ thống"),
-    "terms": ("Mã nhân viên phát áo", "Hệ thống"),
+    "terms": ("Mở/đóng nhận racekit (mã QR, trang quầy)", "Hệ thống"),
     "admins": ("Tài khoản, vai trò & ma trận quyền", "Hệ thống"),
     "logs": ("Xem và xuất nhật ký thao tác", "Hệ thống"),
 }

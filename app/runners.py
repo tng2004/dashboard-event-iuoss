@@ -17,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 from . import db as database
 from .config import settings
 from .db import Event, EventSettings, Runner, RunnerProfile
-from .security import hash_code
 from .vision import normalize_bib
 
 # tên cột (đã bỏ dấu, chữ thường) -> trường dữ liệu
@@ -264,13 +263,14 @@ def set_terms(slug: str, text: str) -> None:
         db.merge(saved)
 
 
-def set_staff_code(slug: str, code: str) -> None:
-    if len(code) < 6:
-        raise RunnerDataError("Mã nhân viên cần ít nhất 6 ký tự.")
-    with database.SessionLocal.begin() as db:
-        saved = event_settings(db, _event(db, slug).id)
-        saved.staff_code_hash = hash_code(code)
-        db.merge(saved)
+def set_pickup(slug: str, on: bool) -> None:
+    """Mở/đóng nhận racekit: VĐV thấy mã QR, tài khoản có quyền phát áo đăng nhập được trang quầy."""
+    from . import features
+    if on and not settings.secret_key:
+        raise RunnerDataError("Chưa cấu hình SECRET_KEY để ký mã QR. Chạy: python manage.py ensure-secret")
+    with database.SessionLocal() as db:
+        event_id = _event(db, slug).id
+    features.set_pickup_open(event_id, on)
 
 
 def photo_path(event_id: int, token: str) -> Path:

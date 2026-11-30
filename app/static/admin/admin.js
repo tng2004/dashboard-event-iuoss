@@ -6,7 +6,7 @@ const VIEWS = {
   overview: ["Vận hành", "Tổng quan"], pickup: ["Vận hành", "Phát áo"],
   runners: ["Dữ liệu", "Vận động viên"], import: ["Dữ liệu", "Nhập dữ liệu"], photos: ["Dữ liệu", "Ảnh & chứng nhận"],
   events: ["Hệ thống", "Sự kiện"], landing: ["Hệ thống", "Landing & chức năng"],
-  terms: ["Hệ thống", "Mã phát áo"], waiver: ["Hệ thống", "Miễn trừ trách nhiệm"], smtp: ["Hệ thống", "Email (SMTP)"],
+  terms: ["Hệ thống", "Quầy phát áo"], waiver: ["Hệ thống", "Miễn trừ trách nhiệm"], smtp: ["Hệ thống", "Email (SMTP)"],
   admins: ["Người dùng", "Người dùng"], roles: ["Người dùng", "Phân quyền"], logs: ["Người dùng", "Nhật ký thao tác"],
 };
 /* Quyền cần để mở từng trang (có một trong các quyền là đủ); không có trong danh sách thì ai cũng mở được. */
@@ -641,7 +641,7 @@ $("ev-form").onsubmit = (e) => {
   });
 };
 
-/* ---------- Điều khoản & mã phát áo ---------- */
+/* ---------- Quầy phát áo: mở/đóng nhận racekit ---------- */
 function staffLink() {
   return `/staff?e=${enc(slug)}`;
 }
@@ -655,8 +655,12 @@ function publicUrl(path) {
 async function loadTerms() {
   if (!slug) return;
   const t = await api(evPath("/terms"));
-  $("code-state").textContent = t.staff_code ? (t.secret_key ? "Đang bật phát áo bằng QR" : "Đã có mã, nhưng thiếu SECRET_KEY") : "Chưa đặt mã";
-  $("code-state").className = "tag " + (t.staff_code && t.secret_key ? "ok" : "warn");
+  pickupOpen = t.pickup_open;
+  $("code-state").textContent = !t.secret_key ? "Thiếu SECRET_KEY" : t.pickup_open ? "Đang mở" : "Đang đóng";
+  $("code-state").className = "tag " + (t.pickup_open ? "ok" : "warn");
+  $("code-warn").hidden = Boolean(t.text) || t.pickup_open;
+  $("pickup-toggle").textContent = t.pickup_open ? "Đóng nhận racekit" : "Mở nhận racekit";
+  $("pickup-toggle").className = "btn " + (t.pickup_open ? "ghost" : "primary");
   $("code-link").textContent = staffUrl();
   $("code-link").href = staffUrl();
 }
@@ -731,15 +735,15 @@ $("smtp-test").onsubmit = (e) => {
     box.hidden = false;
   });
 };
-$("code-form").onsubmit = (e) => {
-  e.preventDefault();
-  busy(e.submitter, async () => {
-    await api(evPath("/staff-code"), { method: "PUT", json: { code: $("code-new").value } });
-    $("code-new").value = "";
-    toast("Đã đặt mã nhân viên.");
+let pickupOpen = false;
+$("pickup-toggle").onclick = (e) => {
+  busy(e.currentTarget, async () => {
+    await api(evPath("/pickup"), { method: "PUT", json: { open: !pickupOpen } });
+    toast(pickupOpen ? "Đã đóng nhận racekit." : "Đã mở nhận racekit.");
     await loadTerms();
   });
 };
+$("pickup-accounts").onclick = () => go("admins");
 
 /* ---------- Tài khoản admin ---------- */
 let pwTarget = null;

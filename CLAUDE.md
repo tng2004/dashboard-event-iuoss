@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Album ảnh sự kiện (giải chạy, lễ tốt nghiệp...): người tham gia gửi selfie hoặc nhập số BIB để tìm ảnh có mình. Với giải chạy còn có trang vận động viên (`/runner?e=<slug>`): đăng nhập bằng số BIB + số điện thoại để xem thông tin đăng ký, size áo, xác nhận điều khoản cam kết, lấy mã QR nhận áo, gửi ảnh sau khi chạy và tải chứng nhận (e-certificate). Nhân viên phát áo dùng `/staff?e=<slug>`: quét QR bằng camera điện thoại (QR là đường dẫn tới trang này) hoặc nhập số BIB.
+Album ảnh sự kiện (giải chạy, lễ tốt nghiệp...): người tham gia gửi selfie hoặc nhập số BIB để tìm ảnh có mình. Với giải chạy còn có trang vận động viên (`/runner?e=<slug>`): đăng nhập bằng số BIB + số điện thoại để xem thông tin đăng ký, size áo, xác nhận điều khoản cam kết, lấy mã QR nhận áo, gửi ảnh sau khi chạy và tải chứng nhận (e-certificate). Nhân viên phát áo dùng `/staff?e=<slug>`, đăng nhập bằng tài khoản dashboard có quyền `pickup`: quét QR (camera, máy quét cầm tay) bằng camera điện thoại (QR là đường dẫn tới trang này) hoặc nhập số BIB.
 
 Stack: Python 3.12, FastAPI, SQLAlchemy 2, MySQL 8 (test dùng SQLite), YuNet (tìm mặt) + SFace (OpenCV) + face_recognition (dlib), RapidOCR, OpenCV. Frontend là HTML/CSS/JS thuần, không có bước build. Chạy trên Windows.
 
@@ -26,7 +26,7 @@ Vận động viên:
 .\.venv\Scripts\python.exe manage.py export-photos <slug> --out D:\anh-vdv  # ảnh VĐV đã gửi, tên <BIB>.jpg
 .\.venv\Scripts\python.exe manage.py assign-certs <slug> --dir D:\chung-nhan # file <BIB>.pdf/.jpg/.png
 .\.venv\Scripts\python.exe manage.py set-terms <slug> dieu-khoan.txt       # sửa lại thì VĐV phải xác nhận lại
-.\.venv\Scripts\python.exe manage.py set-staff-code <slug>                  # bật QR nhận áo + trang /staff
+.\.venv\Scripts\python.exe manage.py pickup <slug> on|off                   # mở/đóng nhận racekit (QR của VĐV + trang /staff)
 .\.venv\Scripts\python.exe manage.py ensure-secret                          # tạo SECRET_KEY (ký mã QR)
 .\.venv\Scripts\python.exe manage.py add-admin <tên> [--name "Họ tên"]      # tạo tài khoản /admin hoặc đặt lại mật khẩu (nhập ẩn)
 .\.venv\Scripts\python.exe manage.py add-admin <tên> --link                 # in link dùng 1 lần, 30 phút, để tự đặt mật khẩu trên web
@@ -76,7 +76,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Indexer chỉ xử lý lại khi kích thước hoặc mtime của file đổi; đổi `INDEX_*` hay kích thước ảnh xuất không tự áp dụng cho ảnh đã xử lý (dùng `index --reindex`).
 - File bị xoá khỏi thư mục nguồn thì bản ghi và ảnh thu nhỏ cũng bị xoá. Nếu cả thư mục nguồn biến mất thì dừng, không xoá gì.
 - Không ghi, sửa hay xoá ảnh gốc. Thư mục nguồn không được nằm trong thư mục media.
-- VĐV (`Runner`) nhận diện theo `(event_id, bib)`. Import chỉ thêm/cập nhật, không xoá VĐV vắng mặt trong file, và giữ nguyên ảnh, chứng nhận, trạng thái đã có. Điều khoản và mã nhân viên nằm ở bảng `event_settings` (không thêm cột vào `events`). VĐV phải xác nhận lại khi `terms_updated_at` mới hơn `terms_accepted_at`.
+- VĐV (`Runner`) nhận diện theo `(event_id, bib)`. Import chỉ thêm/cập nhật, không xoá VĐV vắng mặt trong file, và giữ nguyên ảnh, chứng nhận, trạng thái đã có. Điều khoản nằm ở bảng `event_settings` (cột `staff_code_hash` không còn dùng, chỉ để sự kiện cũ đã đặt mã coi như đang mở nhận racekit); công tắc mở nhận racekit là `event_options` khoá `pickup.open` (không thêm cột vào `events`). VĐV phải xác nhận lại khi `terms_updated_at` mới hơn `terms_accepted_at`.
 - Thông tin thêm của VĐV (CCCD dạng HMAC, ngày sinh, email, đối tượng, check-in, người nhận thay) ở bảng `runner_profiles`. VĐV đăng nhập bằng CCCD hoặc SĐT + ngày sinh; đổi `SECRET_KEY` thì phải import lại để CCCD khớp.
 - Đơn miễn trừ trách nhiệm (`PUT .../terms`) và cấu hình SMTP (`/api/admin/smtp`) chỉ vai trò Quản trị viên (`Depends(need_system_admin)`), không cấp qua ma trận quyền. Cấu hình SMTP lưu ở bảng `app_settings` (ưu tiên hơn `.env`), mật khẩu mã hoá bằng `security.seal` với `SECRET_KEY`.
 - Tài khoản admin chưa có dòng trong `admin_user_roles` (tạo bằng `add-admin`) là Quản trị viên. Luôn phải còn ít nhất một tài khoản hoạt động có quyền `admins`.
@@ -86,7 +86,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 
 **Bảo mật và quyền riêng tư**
 - Ảnh selfie tải lên để tìm ảnh và mã khuôn mặt của nó không được lưu vào DB hay file; chỉ giữ trong `SessionStore` đến khi hết hạn. `detect` bắt buộc có `consent`. Ngoại lệ: ảnh VĐV gửi qua trang VĐV để làm chứng nhận thì được lưu (đã nén lại, bỏ EXIF), chỉ chủ nhân đã đăng nhập xem được.
-- Endpoint theo sự kiện dùng `Depends(get_event)` để kiểm tra sự kiện đang mở và mã truy cập. Endpoint của VĐV dùng thêm `Depends(get_runner)` (header `X-Runner-Session`), của nhân viên dùng `Depends(get_staff)` (header `X-Staff-Session`); phiên đều trong RAM. Ngoại lệ có chủ ý: ảnh gốc, chứng nhận và `/media` mở bằng thẻ `<a>`/`<img>`, nên `token` ngẫu nhiên đóng vai trò chìa khoá.
+- Endpoint theo sự kiện dùng `Depends(get_event)` để kiểm tra sự kiện đang mở và mã truy cập. Endpoint của VĐV dùng thêm `Depends(get_runner)` (header `X-Runner-Session`), của nhân viên dùng `Depends(get_staff)` (header `X-Staff-Session`; mỗi lần gọi kiểm tra lại tài khoản còn hoạt động, còn quyền `pickup` và quầy còn mở); phiên đều trong RAM. Ngoại lệ có chủ ý: ảnh gốc, chứng nhận và `/media` mở bằng thẻ `<a>`/`<img>`, nên `token` ngẫu nhiên đóng vai trò chìa khoá.
 - Đường dẫn ảnh gốc phải được kiểm tra nằm trong `source_dir`.
 - CSP là `default-src 'self'`: không dùng script/style inline, CDN hay tài nguyên ngoài. Chèn nội dung bằng `textContent`/DOM API.
 - Server chỉ nghe localhost, đưa ra ngoài qua Cloudflare Tunnel. `CF-Connecting-IP` chỉ được tin khi kết nối đến từ localhost và `TRUST_PROXY` bật.

@@ -122,11 +122,13 @@ async function refreshStats() {
 function logout() {
   session = "";
   store("staff", "");
+  store("staff-user", "");
   show("login");
 }
 
 async function openDesk() {
   show("desk");
+  $("who").textContent = stored("staff-user") ? `Đang đăng nhập: ${stored("staff-user")}` : "";
   await refreshStats();
   const token = params.get("t");
   if (token) {
@@ -163,9 +165,12 @@ $("code-save").onclick = () => {
 $("login").onsubmit = (e) => {
   e.preventDefault();
   run(async () => {
-    session = (await api(`${base}/login`, { json: { code: $("staff-code").value } })).session;
-    $("staff-code").value = "";
+    const result = await api(`${base}/login`,
+      { json: { username: $("staff-user").value.trim(), password: $("staff-pass").value } });
+    $("staff-pass").value = "";
+    session = result.session;
     store("staff", session);
+    store("staff-user", result.full_name ? `${result.full_name} (${result.username})` : result.username);
     await openDesk();
   });
 };

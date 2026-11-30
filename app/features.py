@@ -5,6 +5,7 @@
 from sqlalchemy import select
 
 from . import db as database
+from .config import settings
 from .db import EventOption
 
 # mã -> (tên, mô tả, nhóm). Mặc định mọi thứ đều bật.
@@ -44,3 +45,24 @@ def save(event_id: int, changes: dict[str, bool]) -> dict[str, bool]:
 def describe() -> list[dict]:
     return [{"key": k, "name": name, "description": text, "group": group}
             for k, (name, text, group) in FEATURES.items()]
+
+
+# ---------- Mở nhận racekit: VĐV thấy mã QR, nhân viên đăng nhập được trang quầy ----------
+PICKUP_KEY = "pickup.open"
+
+
+def pickup_open(event_id: int, legacy: bool = False) -> bool:
+    """Công tắc trên trang quản trị. Chưa bật/tắt lần nào thì theo cách cũ (đã đặt mã nhân viên = mở)."""
+    with database.SessionLocal() as db:
+        row = db.get(EventOption, (event_id, PICKUP_KEY))
+    return legacy if row is None else row.value == "1"
+
+
+def pickup_ready(event_id: int, conf=None) -> bool:
+    """Mở nhận racekit và có SECRET_KEY để ký mã QR."""
+    return bool(settings.secret_key) and pickup_open(event_id, bool(conf and conf.staff_code_hash))
+
+
+def set_pickup_open(event_id: int, on: bool) -> None:
+    with database.SessionLocal.begin() as db:
+        db.merge(EventOption(event_id=event_id, key=PICKUP_KEY, value="1" if on else "0"))

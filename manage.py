@@ -174,17 +174,19 @@ def set_terms(args):
     print("Đã cập nhật điều khoản. VĐV đã xác nhận bản cũ sẽ phải xác nhận lại.")
 
 
-def set_staff_code(args):
+def pickup(args):
     from app import db
-    from app.runners import RunnerDataError, set_staff_code as run
+    from app.runners import RunnerDataError, set_pickup
 
     db.init_db()
-    code = args.code or getpass.getpass("Mã nhân viên phát áo (ít nhất 6 ký tự): ")
     try:
-        run(args.slug, code)
+        set_pickup(args.slug, args.state == "on")
     except RunnerDataError as exc:
         sys.exit(str(exc))
-    print(f"Đã đặt mã nhân viên. Trang phát áo: /staff?e={args.slug}")
+    if args.state == "on":
+        print(f"Đã mở nhận racekit. Nhân viên đăng nhập /staff?e={args.slug} bằng tài khoản có quyền phát áo.")
+    else:
+        print("Đã đóng nhận racekit.")
 
 
 def add_admin(args):
@@ -354,10 +356,10 @@ def main():
     p.add_argument("file")
     p.set_defaults(func=set_terms)
 
-    p = sub.add_parser("set-staff-code", help="đặt mã cho nhân viên phát áo (bật mã QR nhận áo)")
+    p = sub.add_parser("pickup", help="mở/đóng nhận racekit (mã QR của VĐV, đăng nhập trang quầy)")
     p.add_argument("slug")
-    p.add_argument("--code", help="bỏ trống để nhập ẩn")
-    p.set_defaults(func=set_staff_code)
+    p.add_argument("state", choices=["on", "off"])
+    p.set_defaults(func=pickup)
 
     sub.add_parser("ensure-secret", help="tạo SECRET_KEY trong .env nếu chưa có").set_defaults(func=ensure_secret)
 

@@ -22,7 +22,7 @@ from sqlalchemy import func, or_, select, update
 from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
 from .config import settings
-from .db import Bib, Event, EventSettings, Photo, Runner, RunnerProfile
+from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerProfile
 from .limits import BodyLimit, Busy, Gate, RateLimiter, SessionStore
 from .matcher import FaceIndex
 from .security import verify_code
@@ -55,7 +55,8 @@ class LoginRequest(BaseModel):
 
 
 class StaffLogin(BaseModel):
-    code: str = Field(max_length=100)
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=200)
 
 
 class PickupRequest(BaseModel):
@@ -260,7 +261,7 @@ def list_events():
              "needs_code": bool(e.access_code_hash), "photos": counts.get(e.id, 0),
              "runners": runner_counts.get(e.id, 0) > 0,
              "terms": bool(e.id in confs and confs[e.id].terms),
-             "pickup": bool(e.id in confs and confs[e.id].staff_code_hash and settings.secret_key),
+             "pickup": features.pickup_ready(e.id, confs.get(e.id)),
              "features": features.load(e.id)}
             for e in events]
 
@@ -383,7 +384,7 @@ def runner_json(event: Event, runner: Runner):
             "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
             "photo_at": _time(runner.photo_at), "certificate": certificate,
             "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
-            "pickup_enabled": bool(conf.staff_code_hash and settings.secret_key),
+            "pickup_enabled": features.pickup_ready(event.id, conf),
             "shirt_received_at": _time(runner.shirt_received_at), "proxy_name": profile.proxy_name,
             "checked_in_at": _time(profile.checked_in_at), "features": flags}
 
@@ -483,7 +484,7 @@ def runner_qr(request: Request, current=Depends(get_runner)):
     """Mã QR nhận áo: là đường dẫn tới trang nhân viên, quét bằng camera điện thoại là mở được."""
     event, runner = current
     conf = load_settings(event)
-    if not (conf.staff_code_hash and settings.secret_key):
+    if not features.pickup_ready(event.id, conf):
         raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
     if not terms_accepted(runner, conf):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
@@ -503,24 +504,32 @@ def runner_photo(current=Depends(get_runner)):
 
 def get_staff(request: Request, event: Event = Depends(get_event),
               x_staff_session: str = Header("", max_length=64)) -> Event:
+    """Nhân viên quầy đăng nhập bằng tài khoản dashboard có quyền "pickup". Kiểm tra lại mỗi lần gọi:
+    khoá tài khoản, bỏ quyền hay đóng nhận racekit là phiên ở quầy dừng ngay."""
     saved = request.app.state.staff_sessions.get(x_staff_session) if x_staff_session else None
     if not saved or saved["event_id"] != event.id:
-        raise HTTPException(401, "Phiên nhân viên đã hết hạn, vui lòng nhập lại mã nhân viên.")
+        raise HTTPException(401, "Phiên đăng nhập quầy đã hết hạn, vui lòng đăng nhập lại.")
+    with database.SessionLocal() as db:
+        account = db.get(AdminUser, saved["admin_id"])
+        allowed = bool(account and account.is_active and "pickup" in permissions.permissions_of(db, account))
+    if not allowed or not features.pickup_ready(event.id, load_settings(event)):
+        request.app.state.staff_sessions.pop(x_staff_session)
+        raise HTTPException(401, "Tài khoản đã bị khoá, hết quyền phát áo hoặc quầy đã đóng. Vui lòng đăng nhập lại.")
+    request.state.staff_user = account.username
     return event
 
 
 @api.post("/events/{slug}/staff/login")
 def staff_login(body: StaffLogin, request: Request, event: Event = Depends(get_event)):
-    state, ip = request.app.state, client_ip(request)
-    conf = load_settings(event)
-    if not conf.staff_code_hash:
-        raise HTTPException(404, "Sự kiện này chưa mở phát áo.")
-    if state.login_fail_limit.retry_after(ip, record=False):
-        raise HTTPException(429, "Nhập sai quá nhiều lần, hãy thử lại sau 1 phút.", headers={"Retry-After": "60"})
-    if not body.code or not verify_code(body.code[:100], conf.staff_code_hash):
-        state.login_fail_limit.retry_after(ip)
-        raise HTTPException(403, "Mã nhân viên không đúng.")
-    return {"session": state.staff_sessions.put({"event_id": event.id})}
+    if not features.pickup_ready(event.id, load_settings(event)):
+        raise HTTPException(404, "Sự kiện này chưa mở nhận racekit.")
+    account = admin.authenticate(body.username, body.password, request)
+    with database.SessionLocal() as db:
+        if "pickup" not in permissions.permissions_of(db, account):
+            raise HTTPException(403, "Tài khoản này không có quyền phát áo. Liên hệ Quản trị viên để được cấp quyền.")
+    admin.log_action(account.username, "Đăng nhập quầy", f"{event.slug} {client_ip(request)}")
+    session = request.app.state.staff_sessions.put({"event_id": event.id, "admin_id": account.id})
+    return {"session": session, "username": account.username, "full_name": account.full_name}
 
 
 def staff_find(event: Event, token: str = "", bib: str = "") -> Runner:
@@ -594,7 +603,7 @@ def staff_stats(event: Event = Depends(get_staff)):
 
 
 @api.post("/events/{slug}/staff/pickup")
-def staff_pickup(body: HandoverRequest, event: Event = Depends(get_staff)):
+def staff_pickup(body: HandoverRequest, request: Request, event: Event = Depends(get_staff)):
     """Đánh dấu đã nhận đồ. Một câu UPDATE có điều kiện để 2 máy quét cùng lúc không phát trùng."""
     proxy_name, proxy_phone = " ".join(body.proxy_name.split()), runners.normalize_phone(body.proxy_phone)
     if (proxy_name or body.proxy_phone.strip()) and not (proxy_name and re.fullmatch(r"0\d{9,10}", proxy_phone)):
@@ -610,13 +619,13 @@ def staff_pickup(body: HandoverRequest, event: Event = Depends(get_staff)):
             profile.proxy_name, profile.proxy_phone = proxy_name, proxy_phone if proxy_name else ""
     if not done:
         raise HTTPException(409, f"VĐV này đã nhận đồ lúc {_time(runner.shirt_received_at).replace('T', ' ')}.")
-    admin.log_action("quầy", "Phát đồ", f"{event.slug} BIB {runner.bib}" +
+    admin.log_action(request.state.staff_user, "Phát đồ", f"{event.slug} BIB {runner.bib}" +
                      (f", nhận thay: {proxy_name} ({proxy_phone})" if proxy_name else ""))
     return staff_json(event, runner)
 
 
 @api.post("/events/{slug}/staff/undo")
-def staff_undo(body: PickupRequest, event: Event = Depends(get_staff)):
+def staff_undo(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
     """Huỷ đánh dấu nhận đồ khi bấm nhầm."""
     runner = staff_find(event, token=body.token)
     runners.ensure_profile(runner)
@@ -625,12 +634,12 @@ def staff_undo(body: PickupRequest, event: Event = Depends(get_staff)):
         saved.shirt_received_at = None
         profile = db.get(RunnerProfile, runner.id)
         profile.proxy_name = profile.proxy_phone = ""
-    admin.log_action("quầy", "Huỷ phát đồ", f"{event.slug} BIB {runner.bib}")
+    admin.log_action(request.state.staff_user, "Huỷ phát đồ", f"{event.slug} BIB {runner.bib}")
     return staff_json(event, saved)
 
 
 @api.post("/events/{slug}/staff/checkin")
-def staff_checkin(body: PickupRequest, event: Event = Depends(get_staff)):
+def staff_checkin(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
     """Check-in chạy ngày Raceday. Cũng là UPDATE có điều kiện như phát đồ."""
     runner = staff_find(event, token=body.token)
     runners.ensure_profile(runner)
@@ -641,17 +650,17 @@ def staff_checkin(body: PickupRequest, event: Event = Depends(get_staff)):
         at = db.get(RunnerProfile, runner.id).checked_in_at
     if not done:
         raise HTTPException(409, f"VĐV này đã check-in lúc {_time(at).replace('T', ' ')}.")
-    admin.log_action("quầy", "Check-in", f"{event.slug} BIB {runner.bib}")
+    admin.log_action(request.state.staff_user, "Check-in", f"{event.slug} BIB {runner.bib}")
     return staff_json(event, runner)
 
 
 @api.post("/events/{slug}/staff/checkin/undo")
-def staff_checkin_undo(body: PickupRequest, event: Event = Depends(get_staff)):
+def staff_checkin_undo(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
     runner = staff_find(event, token=body.token)
     runners.ensure_profile(runner)
     with database.SessionLocal.begin() as db:
         db.get(RunnerProfile, runner.id).checked_in_at = None
-    admin.log_action("quầy", "Huỷ check-in", f"{event.slug} BIB {runner.bib}")
+    admin.log_action(request.state.staff_user, "Huỷ check-in", f"{event.slug} BIB {runner.bib}")
     return staff_json(event, runner)
 
 
