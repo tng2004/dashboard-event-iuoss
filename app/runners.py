@@ -60,6 +60,14 @@ def normalize_phone(text: str) -> str:
     return digits
 
 
+def name_like(text: str) -> str:
+    """Mẫu LIKE tìm theo tên: các từ nối bằng %, nên tên lưu có 2 dấu cách liền nhau
+    ("Đỗ Quang  Long") vẫn khớp khi gõ "Đỗ Quang Long". Dùng với escape="\\"."""
+    words = unicodedata.normalize("NFC", text or "").split()
+    escaped = [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for w in words]
+    return "%" + "%".join(escaped) + "%"
+
+
 def normalize_id_number(text: str) -> str:
     """Số giấy tờ để đăng nhập: CCCD 12 số, CMND 9 số (Excel hay làm mất số 0 ở đầu nên bù lại),
     hoặc hộ chiếu / số giấy tờ khác 6-20 ký tự chữ và số. Trả "" nếu không dùng được."""

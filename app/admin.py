@@ -401,10 +401,10 @@ def _runner_query(event: Event, conf: EventSettings | None, q: str, status: str)
     stmt = select(Runner).where(Runner.event_id == event.id)
     q = q.strip()
     if q:
-        like = f"%{q}%"
+        like = runners.name_like(q)
         digits = re.sub(r"\D", "", q)
-        conds = [Runner.bib.like(f"%{vision.normalize_bib(q)}%"), Runner.full_name.like(like),
-                 Runner.bib_name.like(like)]
+        conds = [Runner.bib.like(f"%{vision.normalize_bib(q)}%"), Runner.full_name.like(like, escape="\\"),
+                 Runner.bib_name.like(like, escape="\\")]
         if len(digits) >= 4:
             conds.append(Runner.phone.like(f"%{digits}%"))
         id_number = runners.normalize_id_number(q)

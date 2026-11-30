@@ -682,8 +682,9 @@ def staff_search(q: str = "", event: Event = Depends(get_staff)):
             for r in runners.find_for_login(db, event.id, id_number=id_number):
                 found[r.id] = r
         if len(q) >= 2 and re.search(r"[^\W\d_]", q):
-            like = f"%{q}%"
-            for r in db.scalars(base.where(or_(Runner.full_name.like(like), Runner.bib_name.like(like)))
+            like = runners.name_like(q)
+            for r in db.scalars(base.where(or_(Runner.full_name.like(like, escape="\\"),
+                                               Runner.bib_name.like(like, escape="\\")))
                                 .order_by(Runner.bib).limit(30)):
                 found[r.id] = r
     if not found:

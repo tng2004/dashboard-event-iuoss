@@ -1017,3 +1017,9 @@ def test_watch_data_export():
     assert summary["Chỉ số"] == ["Tất cả", "3 km", "6 km"] and summary["VĐV"] == ["2", "1", "1"]
     assert summary["Có email"] == ["1", "1", "0"] and summary["Đăng ký huy chương"] == ["1", "1", "0"]
     assert (out / "nhat-ky.csv").read_text("utf-8-sig").startswith("Thời gian,Tài khoản")
+
+
+def test_name_like_ignores_extra_spaces():
+    from app import runners
+    assert runners.name_like("  Đỗ Quang   Long ") == "%Đỗ%Quang%Long%"
+    assert runners.name_like("50%_a") == "%50\%\_a%"
