@@ -108,6 +108,7 @@ function render(runner, scroll = true) {
   if (declared) {
     $("proxy-d-name").textContent = declared.name;
     $("proxy-d-phone").textContent = ` · ${declared.phone}`;
+    $("proxy-d-last4").textContent = declared.id_last4 || "—";
   } else {
     $("proxy-on").checked = false;
   }

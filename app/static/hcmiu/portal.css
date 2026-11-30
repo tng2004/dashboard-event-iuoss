@@ -241,3 +241,5 @@ dialog .row { justify-content: center; }
   background: rgba(214,245,107,.08); }
 .proxy-declared .pass-k { margin: 0 0 4px; }
 .proxy-declared .proxy-who { margin: 0 0 10px; }
+.proxy-id { margin: 0 0 10px; font-size: 15px; }
+.proxy-id b { font-size: 22px; letter-spacing: .18em; color: var(--lime); font-variant-numeric: tabular-nums; }

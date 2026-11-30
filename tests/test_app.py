@@ -389,14 +389,16 @@ def test_terms_qr_and_shirt_pickup(client):
     assert not_declared.status_code == 400 and "chưa khai báo" in not_declared.json()["detail"]
     assert client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()["proxy_declared"] is None
     proxy_url = f"{runner_url}/proxy"
-    assert client.put(proxy_url, json={"name": "Lê Mẹ", "phone": "123"}).status_code == 401
-    assert client.put(proxy_url, headers=auth, json={"name": "Lê Mẹ", "phone": "123"}).status_code == 400
-    assert client.put(proxy_url, headers=auth, json={"name": " ", "phone": "0988777666"}).status_code == 400
-    client.put(proxy_url, headers=auth, json={"name": "Người Khác", "phone": "0911000000"})
-    declared = client.put(proxy_url, headers=auth, json={"name": " Lê  Mẹ ", "phone": "0988 777 666"}).json()["proxy"]
-    assert (declared["name"], declared["phone"]) == ("Lê Mẹ", "0988777666")
+    ok_body = {"name": "Lê Mẹ", "phone": "0988777666", "id_last4": "4321"}
+    assert client.put(proxy_url, json=ok_body).status_code == 401
+    for bad in ({"phone": "123"}, {"name": " "}, {"id_last4": "12"}, {"id_last4": "12-4"}):
+        assert client.put(proxy_url, headers=auth, json={**ok_body, **bad}).status_code == 400
+    client.put(proxy_url, headers=auth, json={"name": "Người Khác", "phone": "0911000000", "id_last4": "0000"})
+    declared = client.put(proxy_url, headers=auth,
+                          json={"name": " Lê  Mẹ ", "phone": "0988 777 666", "id_last4": " 4321 "}).json()["proxy"]
+    assert (declared["name"], declared["phone"], declared["id_last4"]) == ("Lê Mẹ", "0988777666", "4321")
     seen = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()["proxy_declared"]
-    assert seen["name"] == "Lê Mẹ"
+    assert (seen["name"], seen["id_last4"]) == ("Lê Mẹ", "4321")
     given = client.post(f"{staff_url}/pickup", headers=staff, json={"token": token, "proxy": True}).json()
     assert given["shirt_received_at"] and (given["proxy_name"], given["proxy_phone"]) == ("Lê Mẹ", "0988777666")
     assert client.delete(proxy_url, headers=auth).status_code == 409   # đã nhận thì không đổi được

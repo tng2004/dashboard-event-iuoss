@@ -72,6 +72,7 @@ class HandoverRequest(PickupRequest):
 class ProxyRequest(BaseModel):
     name: str = Field(max_length=200)
     phone: str = Field(max_length=32)
+    id_last4: str = Field(max_length=10)
 
 
 def create_app() -> FastAPI:
@@ -383,7 +384,8 @@ def load_profile(runner: Runner) -> RunnerProfile:
 def load_proxy(runner: Runner) -> dict | None:
     with database.SessionLocal() as db:
         proxy = db.get(RunnerProxy, runner.id)
-    return {"name": proxy.name, "phone": proxy.phone, "declared_at": _time(proxy.declared_at)} if proxy else None
+    return {"name": proxy.name, "phone": proxy.phone, "id_last4": proxy.id_last4,
+            "declared_at": _time(proxy.declared_at)} if proxy else None
 
 
 def runner_json(event: Event, runner: Runner):
@@ -500,10 +502,13 @@ def runner_set_proxy(body: ProxyRequest, current=Depends(get_runner)):
         raise HTTPException(400, "Nhập họ tên người nhận thay.")
     if not re.fullmatch(r"0\d{9,10}", phone):
         raise HTTPException(400, "Số điện thoại người nhận thay không hợp lệ.")
+    last4 = re.sub(r"\s", "", body.id_last4).upper()
+    if not re.fullmatch(r"[0-9A-Z]{4}", last4):
+        raise HTTPException(400, "Nhập đúng 4 số cuối CCCD (hoặc 4 ký tự cuối hộ chiếu) của người nhận thay.")
     if runner.shirt_received_at:
         raise HTTPException(409, "Bạn đã nhận racekit, không đổi được người nhận thay.")
     with database.SessionLocal.begin() as db:
-        db.merge(RunnerProxy(runner_id=runner.id, event_id=event.id, name=name, phone=phone,
+        db.merge(RunnerProxy(runner_id=runner.id, event_id=event.id, name=name, phone=phone, id_last4=last4,
                              declared_at=datetime.now()))
     return runner_json(event, runner)
 

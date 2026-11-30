@@ -149,13 +149,14 @@ function renderProxy(runner) {
   $("proxy-hint").hidden = received;
   if (proxy) {
     $("proxy-who-name").textContent = proxy.name;
-    $("proxy-who-phone").textContent = ` · ${proxy.phone}`;
+    $("proxy-who-phone").textContent = ` · ${proxy.phone}${proxy.id_last4 ? ` · CCCD ••••${proxy.id_last4}` : ""}`;
   }
 }
 
 function openProxyForm(proxy) {
   $("proxy-name").value = proxy ? proxy.name : "";
   $("proxy-phone").value = proxy ? proxy.phone : "";
+  $("proxy-last4").value = proxy ? proxy.id_last4 || "" : "";
   $("proxy-agree").checked = false;
   $("proxy-none").hidden = true;
   $("proxy-show").hidden = true;
@@ -311,7 +312,8 @@ $("proxy-form").onsubmit = (e) => {
   run(async () => {
     const response = await api(`${base}/proxy`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: $("proxy-name").value.trim(), phone: $("proxy-phone").value.trim() }),
+      body: JSON.stringify({ name: $("proxy-name").value.trim(), phone: $("proxy-phone").value.trim(),
+        id_last4: $("proxy-last4").value.trim() }),
     });
     await render(await response.json());
     status("Đã lưu người nhận thay.");

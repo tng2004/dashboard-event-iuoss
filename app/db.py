@@ -107,6 +107,7 @@ class RunnerProxy(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     phone: Mapped[str] = mapped_column(String(20))
+    id_last4: Mapped[str] = mapped_column(String(4), default="")   # 4 số cuối CCCD người nhận thay, để quầy đối chiếu
     declared_at: Mapped[datetime] = mapped_column(DateTime)
 
 

@@ -391,7 +391,8 @@ def runner_row(r: Runner, conf: EventSettings | None, profile: RunnerProfile | N
             "birth_date": p.birth_date.strftime("%d/%m/%Y") if p.birth_date else "",
             "checked_in_at": _time(p.checked_in_at), "proxy_name": p.proxy_name or "",
             "proxy_phone": p.proxy_phone or "", "email_sent_at": _time(p.email_sent_at),
-            "proxy_declared": {"name": proxy.name, "phone": proxy.phone, "declared_at": _time(proxy.declared_at)}
+            "proxy_declared": {"name": proxy.name, "phone": proxy.phone, "id_last4": proxy.id_last4,
+                               "declared_at": _time(proxy.declared_at)}
             if proxy else None}
 
 
@@ -458,6 +459,7 @@ def export_runners(q: str = "", status: RunnerFilter = "all", event: Event = Dep
     writer = csv.writer(buf)
     writer.writerow(["Số BIB", "Tên BIB", "Họ tên", "Cự ly", "Size áo", "Số điện thoại", "Đối tượng", "Email",
                      "Ngày sinh", "Xác nhận điều khoản", "Uỷ quyền nhận thay cho", "SĐT người được uỷ quyền",
+                     "4 số cuối CCCD người được uỷ quyền",
                      "Nhận đồ lúc", "Người nhận thay", "SĐT người nhận thay",
                      "Check-in lúc", "Gửi email lúc", "Gửi ảnh lúc", "Có chứng nhận"])
     t = lambda v: (v or "").replace("T", " ")  # noqa: E731
@@ -468,7 +470,8 @@ def export_runners(q: str = "", status: RunnerFilter = "all", event: Event = Dep
                          d["category"], d["email"], d["birth_date"],
                          "Đã xác nhận" if d["terms_accepted"] else "Chưa",
                          d["proxy_declared"]["name"] if d["proxy_declared"] else "",
-                         "'" + d["proxy_declared"]["phone"] if d["proxy_declared"] else "", t(d["shirt_received_at"]),
+                         "'" + d["proxy_declared"]["phone"] if d["proxy_declared"] else "",
+                         "'" + d["proxy_declared"]["id_last4"] if d["proxy_declared"] else "", t(d["shirt_received_at"]),
                          d["proxy_name"], "'" + d["proxy_phone"] if d["proxy_phone"] else "",
                          t(d["checked_in_at"]), t(d["email_sent_at"]),
                          t(d["photo_at"]), "Có" if d["certificate"] else "Chưa"])
