@@ -16,7 +16,8 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, MySQL 8 (test dùng SQLite), YuNet (t
 .\scripts\install-task.ps1                             # cài Task Scheduler "Album Server": chạy run-server.ps1 ẩn khi đăng nhập
 .\.venv\Scripts\python.exe -m pytest -q                # test
 .\.venv\Scripts\python.exe scripts\loadtest.py selfie.jpg --event <slug> --users 50
-.\.venv\Scripts\python.exe scriptsushtest.py --base http://127.0.0.1:8199 --levels 250 --no-static   # giờ cao điểm: N máy cùng đăng nhập Không gian Runner (chạy server thử ở cổng khác, nên chạy 4 bản song song vì 1 bản chỉ đẩy được ~130 req/s)
+.\.venv\Scripts\python.exe scripts
+ushtest.py --base http://127.0.0.1:8199 --levels 250 --no-static   # giờ cao điểm: N máy cùng đăng nhập Không gian Runner (chạy server thử ở cổng khác, nên chạy 4 bản song song vì 1 bản chỉ đẩy được ~130 req/s)
 ```
 
 Lệnh quản trị khác: `list-events`, `open-event`, `close-event`, `delete-event` (xoá dữ liệu, giữ ảnh gốc).
@@ -56,7 +57,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/permissions.py` | Quyền admin, vai trò mặc định (`admin_roles`, `admin_user_roles`); endpoint dùng `Depends(need("quyền"))` |
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
 | `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
-| `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường, sơ đồ theo cự ly và lịch nhận Race Kit viết thẳng trong `COURSES`/`PICKUP`. Có mã QR nhận đồ (nhúng `cid:` + đính kèm PNG `QR-BIB-<bib>.png`), quy tắc ngầm: nhận Race Kit / check-in (quầy và dashboard) thì tự ghi nhận VĐV đã xác nhận đơn miễn trừ (`accept_terms_at_desk`, có nhật ký) |
+| `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường và sơ đồ theo cự ly viết thẳng trong `COURSES` (lịch nhận Race Kit chỉ ở nội dung mẫu email, không lặp trên thẻ pass). Có mã QR nhận đồ (nhúng `cid:` + đính kèm PNG `QR-BIB-<bib>.png`), quy tắc ngầm: nhận Race Kit / check-in (quầy và dashboard) thì tự ghi nhận VĐV đã xác nhận đơn miễn trừ (`accept_terms_at_desk`, có nhật ký) |
 | `manage.py` | CLI quản trị |
 
 ## Ràng buộc cần giữ

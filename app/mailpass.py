@@ -15,10 +15,7 @@ COURSES = {
     "3": {"start": "07:15", "close": "07:55", "map": "/static/hcmiu/img/map-3km.jpg?v=2"},
     "6": {"start": "07:15", "close": "08:25", "map": "/static/hcmiu/img/map-6km.jpg?v=2"},
 }
-PICKUP = {"time": "08:30 – 16:00", "date": "02 – 03.12.2026 (thứ Tư, thứ Năm)",
-          "place": "Sảnh A1, Trường Đại học Quốc tế",
-          "proxy": "Không đến nhận được: VĐV vui lòng đăng ký thông tin người nhận thay tại Không gian Runner "
-                   "trước ngày nhận BIB và Race Kit."}
+# Lịch nhận Race Kit không đặt trên thẻ pass: đã có trong nội dung mẫu email (soạn trên Dashboard), tránh lặp.
 
 INK, LIME, NIGHT, PAPER, MUTED = "#14106b", "#d6f56b", "#1d1896", "#f4f4fb", "#6b6d99"
 FONT = "'Be Vietnam Pro','Segoe UI',Roboto,Helvetica,Arial,sans-serif"
@@ -77,15 +74,7 @@ def build_html(values: dict, text: str, qr_cid: str = "") -> str:
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}{times}</table>
   </td></tr>
 {_qr_block(qr_cid, values)}
-  <tr><td style="padding:6px 24px 22px">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:rgba(214,245,107,.12);border:1px solid rgba(214,245,107,.45);border-radius:14px">
-      <tr><td style="padding:14px 16px;font:14px/1.6 {FONT};color:#ffffff">
-        <div style="font:600 11px/1.4 {FONT};letter-spacing:.18em;text-transform:uppercase;color:{LIME};margin-bottom:4px">Nhận BIB &amp; Race Kit</div>
-        <b>{PICKUP["time"]}</b> · {PICKUP["date"]}<br>{PICKUP["place"]}
-        <div style="margin-top:8px;font:13px/1.55 {FONT};color:#e6e7ff">{PICKUP["proxy"]}</div>
-      </td></tr>
-    </table>
-  </td></tr>
+  <tr><td style="padding:0 0 16px"></td></tr>
 </table>'''
     button = (f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px auto 6px"><tr>'
               f'<td style="background:{LIME};border-radius:999px"><a href="{link}" style="display:inline-block;'
