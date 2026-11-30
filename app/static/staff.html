@@ -7,8 +7,8 @@
   <title>Quầy VĐV</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=9">
-  <script src="/static/staff.js?v=20261130m" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=10">
+  <script src="/static/staff.js?v=20261130n" defer></script>
 </head>
 <body>
   <header class="top">
@@ -49,6 +49,7 @@
       <div class="card stats">
         <div><span class="eyebrow">Đã nhận đồ</span><strong id="stat-received">0</strong></div>
         <div><span class="eyebrow">Đã check-in</span><strong id="stat-checked">0</strong></div>
+        <div><span class="eyebrow">Đã phát HC</span><strong id="stat-medals">0</strong></div>
         <div><span class="eyebrow">Tổng VĐV</span><strong id="stat-total">0</strong></div>
       </div>
 
@@ -57,6 +58,7 @@
         <div class="tabs" role="group" aria-label="Chế độ quầy">
           <button type="button" id="mode-pickup" aria-pressed="true" class="active">Nhận đồ</button>
           <button type="button" id="mode-checkin" aria-pressed="false">Check-in chạy</button>
+          <button type="button" id="mode-medal" aria-pressed="false">Phát huy chương</button>
         </div>
       </div>
 
@@ -80,13 +82,14 @@
         <summary>Cấu hình máy quét QR</summary>
         <p class="hint">Máy quét cầm tay (USB hoặc Bluetooth) hoạt động như bàn phím: kết nối với máy, bấm vào ô tìm rồi quét. Máy quét cần bật gửi phím Enter sau mỗi mã (thường là mặc định).</p>
         <label class="check"><input type="checkbox" id="opt-scanner"><span>Dùng máy quét cầm tay: luôn giữ con trỏ ở ô tìm để quét liên tục</span></label>
-        <label class="check"><input type="checkbox" id="opt-auto-checkin"><span>Tự check-in ngay khi quét (chỉ ở chế độ Check-in chạy)</span></label>
+        <label class="check"><input type="checkbox" id="opt-auto-checkin"><span>Tự xác nhận ngay khi quét (chế độ Check-in chạy và Phát huy chương)</span></label>
         <label class="check"><input type="checkbox" id="opt-beep"><span>Phát âm báo khi quét được / bị lỗi</span></label>
         <p class="hint" id="cam-note"></p>
       </details>
 
       <div id="result" class="card result" hidden>
         <p class="runner-name" id="r-name"></p>
+        <p id="r-medal-badge" class="medal-badge"></p>
         <dl class="facts">
           <dt>Số BIB</dt><dd id="r-bib"></dd>
           <dt>Tên BIB</dt><dd id="r-bib-name"></dd>
@@ -95,6 +98,7 @@
           <dt>Miễn trừ TN</dt><dd id="r-terms"></dd>
           <dt>Nhận đồ</dt><dd id="r-received"></dd>
           <dt>Check-in</dt><dd id="r-checkin"></dd>
+          <dt>Huy chương</dt><dd id="r-medal"></dd>
         </dl>
 
         <div id="pickup-panel">
@@ -116,6 +120,11 @@
         <div id="checkin-panel" hidden>
           <button type="button" id="checkin" class="primary wide">Xác nhận check-in</button>
           <button type="button" id="checkin-undo" class="wide" hidden>Huỷ check-in (bấm nhầm)</button>
+        </div>
+
+        <div id="medal-panel" hidden>
+          <button type="button" id="medal-give" class="primary wide">Xác nhận đã phát huy chương</button>
+          <button type="button" id="medal-undo" class="wide" hidden>Huỷ phát huy chương (bấm nhầm)</button>
         </div>
       </div>
 

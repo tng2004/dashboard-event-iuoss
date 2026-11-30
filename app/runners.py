@@ -73,6 +73,17 @@ def normalize_id_number(text: str) -> str:
     return digits if 6 <= len(digits) <= 20 else ""
 
 
+def has_medal(category: str) -> bool:
+    """Đối tượng ghi "... · Có huy chương" / "... · Không huy chương" (theo gói đăng ký)."""
+    text = unicodedata.normalize("NFC", category or "").lower()
+    return "huy chương" in text and "không huy chương" not in text
+
+
+def qr_caption(bib: str, category: str) -> str:
+    """Dòng chữ (ASCII) dưới ảnh mã QR để nhìn là biết có huy chương hay không."""
+    return f"BIB {bib} - {'CO' if has_medal(category) else 'KHONG'} HUY CHUONG"
+
+
 def id_hash(digits: str) -> str:
     """Không lưu số CCCD nguyên văn: lưu HMAC bằng SECRET_KEY, đủ để so khi đăng nhập."""
     if not settings.secret_key:

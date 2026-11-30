@@ -19,11 +19,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
 from .config import settings
-from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerProfile, RunnerProxy
+from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, RateLimiter, SessionStore
 from .matcher import FaceIndex
 from .security import verify_code
@@ -503,7 +504,7 @@ def runner_qr_png(request: Request, current=Depends(get_runner)):
     if not terms_accepted(runner, conf):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
     url = f"{staff_origin(request)}/staff?e={event.slug}&t={runners.pickup_token(event.id, runner.id)}"
-    png = vision.qr_png(url, caption=f"BIB {runner.bib}")
+    png = vision.qr_png(url, caption=runners.qr_caption(runner.bib, load_profile(runner).category))
     return Response(png, media_type="image/png", headers={
         "Content-Disposition": f'attachment; filename="QR-BIB-{runner.bib}.png"', "Cache-Control": "no-store"})
 
@@ -618,9 +619,16 @@ def staff_find(event: Event, token: str = "", bib: str = "") -> Runner:
     return runner
 
 
+def load_medal(runner: Runner) -> RunnerMedal | None:
+    with database.SessionLocal() as db:
+        return db.get(RunnerMedal, runner.id)
+
+
 def staff_json(event: Event, runner: Runner):
     profile = load_profile(runner)
-    return {"full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
+    medal = load_medal(runner)
+    return {"medal": runners.has_medal(profile.category), "medal_given_at": _time(medal.given_at) if medal else None,
+            "full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
             "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
             "terms_accepted": terms_accepted(runner, load_settings(event)),
             "shirt_received_at": _time(runner.shirt_received_at),
@@ -659,7 +667,10 @@ def staff_search(q: str = "", event: Event = Depends(get_staff)):
     if not found:
         raise HTTPException(404, "Không tìm thấy VĐV với số BIB, số CCCD hay tên này.")
     rows = list(found.values())[:30]
-    return {"results": [{"bib": r.bib, "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
+    with database.SessionLocal() as db:
+        cats = dict(db.execute(select(RunnerProfile.runner_id, RunnerProfile.category)
+                               .where(RunnerProfile.runner_id.in_([r.id for r in rows]))).all())
+    return {"results": [{"bib": r.bib, "medal": runners.has_medal(cats.get(r.id, "")), "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
                          "received": bool(r.shirt_received_at), "token": runners.pickup_token(event.id, r.id)}
                         for r in rows]}
 
@@ -688,7 +699,8 @@ def staff_stats(event: Event = Depends(get_staff)):
                                      .where(Runner.event_id == event.id)).one()
         checked_in = db.scalar(select(func.count(RunnerProfile.runner_id)).where(
             RunnerProfile.event_id == event.id, RunnerProfile.checked_in_at.is_not(None)))
-    return {"total": total, "received": received, "checked_in": checked_in, "default_mode": features.desk_mode(event.slug),
+        medals = db.scalar(select(func.count(RunnerMedal.runner_id)).where(RunnerMedal.event_id == event.id))
+    return {"total": total, "received": received, "checked_in": checked_in, "medals": medals, "default_mode": features.desk_mode(event.slug),
             "today": date.today().isoformat()}
 
 
@@ -757,6 +769,36 @@ def staff_checkin_undo(body: PickupRequest, request: Request, event: Event = Dep
     with database.SessionLocal.begin() as db:
         db.get(RunnerProfile, runner.id).checked_in_at = None
     admin.log_action(request.state.staff_user, "Huỷ check-in", f"{event.slug} BIB {runner.bib}")
+    return staff_json(event, runner)
+
+
+@api.post("/events/{slug}/staff/medal")
+def staff_medal(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
+    """Phát huy chương ở vạch đích: chỉ VĐV đăng ký có huy chương, mỗi BIB một lần (khoá chính chặn trùng)."""
+    runner = staff_find(event, token=body.token)
+    if not runners.has_medal(load_profile(runner).category):
+        raise HTTPException(409, f"BIB {runner.bib} đăng ký KHÔNG có huy chương.")
+    try:
+        with database.SessionLocal.begin() as db:
+            db.add(RunnerMedal(runner_id=runner.id, event_id=event.id, given_at=datetime.now(),
+                               given_by=request.state.staff_user))
+    except IntegrityError:
+        medal = load_medal(runner)
+        at = _time(medal.given_at).replace("T", " ") if medal else ""
+        raise HTTPException(409, f"BIB {runner.bib} đã nhận huy chương lúc {at}"
+                                 f"{f' (do {medal.given_by} phát)' if medal and medal.given_by else ''}.") from None
+    admin.log_action(request.state.staff_user, "Phát huy chương", f"{event.slug} BIB {runner.bib} ({runner.distance})")
+    return staff_json(event, runner)
+
+
+@api.post("/events/{slug}/staff/medal/undo")
+def staff_medal_undo(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
+    runner = staff_find(event, token=body.token)
+    with database.SessionLocal.begin() as db:
+        medal = db.get(RunnerMedal, runner.id)
+        if medal:
+            db.delete(medal)
+    admin.log_action(request.state.staff_user, "Huỷ phát huy chương", f"{event.slug} BIB {runner.bib}")
     return staff_json(event, runner)
 
 

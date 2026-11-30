@@ -7,7 +7,8 @@ const base = `/api/events/${encodeURIComponent(slug)}/staff`;
 let accessCode = "";
 let session = "";
 let current = null;   // VĐV đang hiển thị
-let mode = "pickup";  // quầy đang làm: "pickup" nhận đồ hoặc "checkin" check-in chạy
+let mode = "pickup";  // quầy đang làm: "pickup" nhận đồ, "checkin" check-in chạy, "medal" phát huy chương
+const MODES = ["pickup", "checkin", "medal"];
 let busy = false;
 const options = { scanner: false, autoCheckin: false, beep: true };
 
@@ -75,12 +76,12 @@ let defaultMode = "pickup";
 function setMode(next, manual = false) {
   mode = next;
   if (manual) store("mode", `${mode}|${today}`);
-  for (const [id, on] of [["mode-pickup", mode === "pickup"], ["mode-checkin", mode === "checkin"]]) {
-    $(id).classList.toggle("active", on);
-    $(id).setAttribute("aria-pressed", String(on));
+  for (const m of MODES) {
+    $(`mode-${m}`).classList.toggle("active", m === mode);
+    $(`mode-${m}`).setAttribute("aria-pressed", String(m === mode));
+    $(`${m}-panel`).hidden = m !== mode;
   }
-  $("pickup-panel").hidden = mode !== "pickup";
-  $("checkin-panel").hidden = mode !== "checkin";
+  if (current) render(current, false);
 }
 
 function resetProxy() {
@@ -107,6 +108,16 @@ function render(runner, scroll = true) {
     : "Chưa nhận";
   $("r-checkin").textContent = checked ? `Đã check-in lúc ${when(runner.checked_in_at)}` : "Chưa";
   $("r-shirt").textContent = runner.shirt_size || "—";
+  // huy chương: nhãn lớn để nhìn là biết; ở chế độ phát huy chương còn báo đã phát chưa
+  const given = Boolean(runner.medal_given_at);
+  $("r-medal").textContent = !runner.medal ? "Không đăng ký"
+    : given ? `Đã phát lúc ${when(runner.medal_given_at)}` : "Có, chưa phát";
+  const badge = $("r-medal-badge");
+  badge.textContent = !runner.medal ? "Không có huy chương"
+    : `Có huy chương ${runner.distance || ""}${given ? " · đã phát" : ""}`.replace(/\s+/g, " ");
+  badge.className = `medal-badge ${!runner.medal ? "no" : given ? "done" : "yes"}`;
+  $("medal-give").hidden = !runner.medal || given;
+  $("medal-undo").hidden = !given;
   const declared = runner.proxy_declared;
   $("proxy-declared").hidden = !declared;
   $("proxy-none").hidden = Boolean(declared);
@@ -128,6 +139,7 @@ async function refreshStats() {
   const s = await api(`${base}/stats`);
   $("stat-received").textContent = s.received;
   $("stat-checked").textContent = s.checked_in;
+  $("stat-medals").textContent = s.medals;
   $("stat-total").textContent = s.total;
 }
 
@@ -144,7 +156,7 @@ async function openDesk() {
   today = s.today;
   defaultMode = s.default_mode;
   const [saved, day] = stored("mode").split("|");
-  setMode(day === today && (saved === "pickup" || saved === "checkin") ? saved : defaultMode);
+  setMode(day === today && MODES.includes(saved) ? saved : defaultMode);
   $("who").textContent = stored("staff-user") ? `Đang đăng nhập: ${stored("staff-user")}` : "";
   await refreshStats();
   const token = params.get("t");
@@ -204,7 +216,8 @@ function showMatches(results) {
     const name = document.createElement("strong");
     name.textContent = `${r.bib} · ${r.full_name}`;
     const meta = document.createElement("span");
-    meta.textContent = [r.bib_name, r.distance, r.received ? "đã nhận đồ" : "chưa nhận đồ"].filter(Boolean).join(" · ");
+    meta.textContent = [r.bib_name, r.distance, r.medal ? "có HC" : "không HC", r.received ? "đã nhận đồ" : "chưa nhận đồ"]
+      .filter(Boolean).join(" · ");
     button.append(name, meta);
     button.onclick = () => run(async () => {
       showMatches([]);
@@ -254,8 +267,15 @@ async function lookup(text) {
       status(`BIB ${runner.bib} đã check-in lúc ${when(runner.checked_in_at)}.`, true);
       return;
     }
+    if (mode === "medal" && (!runner.medal || runner.medal_given_at)) {
+      beep(false);
+      status(!runner.medal ? `BIB ${runner.bib} KHÔNG đăng ký huy chương.`
+        : `BIB ${runner.bib} đã nhận huy chương lúc ${when(runner.medal_given_at)}.`, true);
+      return;
+    }
     beep(true);
     if (options.autoCheckin && mode === "checkin") await act("checkin", {}, `Đã check-in BIB ${runner.bib}.`);
+    if (options.autoCheckin && mode === "medal") await act("medal", {}, `Đã phát huy chương BIB ${runner.bib}.`);
     return;
   }
   const { results } = await api(`${base}/search?q=${encodeURIComponent(text.trim().slice(0, 100))}`);
@@ -400,6 +420,7 @@ async function act(path, body, message) {
 
 $("mode-pickup").onclick = () => setMode("pickup", true);
 $("mode-checkin").onclick = () => setMode("checkin", true);
+$("mode-medal").onclick = () => setMode("medal", true);
 
 $("give").onclick = () => run(async () => {
   const proxy = $("proxy-on").checked && Boolean(current.proxy_declared);
@@ -410,6 +431,8 @@ $("give").onclick = () => run(async () => {
 $("undo").onclick = () => run(() => act("undo", {}, "Đã huỷ xác nhận phát đồ."));
 $("checkin").onclick = () => run(() => act("checkin", {}, `Đã check-in BIB ${current.bib}.`));
 $("checkin-undo").onclick = () => run(() => act("checkin/undo", {}, "Đã huỷ check-in."));
+$("medal-give").onclick = () => run(() => act("medal", {}, `Đã phát huy chương BIB ${current.bib}.`));
+$("medal-undo").onclick = () => run(() => act("medal/undo", {}, "Đã huỷ phát huy chương."));
 
 $("logout").onclick = () => { logout(); $("result").hidden = true; status(""); };
 

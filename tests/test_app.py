@@ -441,6 +441,28 @@ def test_terms_qr_and_shirt_pickup(client):
         assert db.scalar(select(func.count()).select_from(AdminLog)
                          .where(AdminLog.username == "quaypk", AdminLog.action == "Check-in")) == 1
 
+    # huy chương: theo Đối tượng "... · Có/Không huy chương"; mỗi BIB chỉ phát một lần
+    from app.db import Runner
+    from app.runners import has_medal, qr_caption
+    assert has_medal("Sinh viên · Có huy chương") and not has_medal("Sinh viên · Không huy chương")
+    assert not has_medal("") and qr_caption("501", "Không huy chương") == "BIB 501 - KHONG HUY CHUONG"
+    with database.SessionLocal.begin() as db:
+        for p, bib in db.execute(select(RunnerProfile, Runner.bib).join(Runner, Runner.id == RunnerProfile.runner_id)):
+            p.category = "Sinh viên · Có huy chương" if bib == "501" else "Sinh viên · Không huy chương"
+    medal_of = lambda t: client.get(f"{staff_url}/runner", params={"t": t}, headers=staff).json()  # noqa: E731
+    assert (medal_of(token)["medal"], medal_of(token)["medal_given_at"]) == (True, None)
+    assert medal_of(other["token"])["medal"] is False
+    no_medal = client.post(f"{staff_url}/medal", json={"token": other["token"]}, headers=staff)
+    assert no_medal.status_code == 409 and "KHÔNG có huy chương" in no_medal.json()["detail"]
+    assert client.post(f"{staff_url}/medal", json={"token": token}).status_code == 401
+    assert client.post(f"{staff_url}/medal", json={"token": token}, headers=staff).json()["medal_given_at"]
+    twice = client.post(f"{staff_url}/medal", json={"token": token}, headers=staff)
+    assert twice.status_code == 409 and "đã nhận huy chương" in twice.json()["detail"]
+    assert client.get(f"{staff_url}/stats", headers=staff).json()["medals"] == 1
+    assert {r["bib"]: r["medal"] for r in search("079201005555").json()["results"]} == {"501": True}
+    assert client.post(f"{staff_url}/medal/undo", json={"token": token}, headers=staff).json()["medal_given_at"] is None
+    assert client.get(f"{staff_url}/stats", headers=staff).json()["medals"] == 0
+
     # đóng nhận racekit hoặc khoá tài khoản thì phiên ở quầy dừng ngay
     set_pickup("pickup", False)
     assert client.get(f"{staff_url}/stats", headers=staff).status_code == 401

@@ -111,6 +111,18 @@ class RunnerProxy(Base):
     declared_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class RunnerMedal(Base):
+    """Huy chương đã phát ở vạch đích. Khoá chính runner_id: mỗi BIB chỉ phát một lần
+    (hai máy quét cùng lúc thì máy sau bị lỗi trùng khoá, không phát lần 2)."""
+    __tablename__ = "runner_medals"
+    __table_args__ = (MYSQL,)
+
+    runner_id: Mapped[int] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    given_at: Mapped[datetime] = mapped_column(DateTime)
+    given_by: Mapped[str] = mapped_column(String(64), default="")
+
+
 class RunnerProfile(Base):
     """Thông tin thêm của VĐV (bảng riêng để bảng runners không phải ALTER TABLE).
     Số CCCD không lưu nguyên văn, chỉ lưu HMAC(SECRET_KEY) để so khi đăng nhập."""
