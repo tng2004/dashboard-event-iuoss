@@ -14,8 +14,9 @@ from sqlalchemy import select
 
 from . import db as database
 from .config import settings
-from .db import Event, Runner, RunnerProfile
+from .db import AppSetting, Event, Runner, RunnerProfile
 from .runners import RunnerDataError
+from .security import seal, unseal
 
 log = logging.getLogger("album.mail")
 
@@ -108,18 +109,78 @@ def export_csv(slug: str, out: Path) -> int:
     return len(rows)
 
 
-def _connect() -> smtplib.SMTP:
-    if not (settings.smtp_host and settings.smtp_from):
-        raise RunnerDataError("Chưa cấu hình SMTP_HOST và SMTP_FROM trong .env.")
+# ---------- Cấu hình SMTP: khai báo trên trang quản trị (bảng app_settings), không có thì lấy từ .env ----------
+SMTP_FIELDS = ("host", "port", "ssl", "user", "password", "from", "from_name", "reply_to")
+PREFIX = "smtp."
+
+
+def smtp_config() -> dict:
+    """Cấu hình đang dùng. Mật khẩu lưu trong DB đã mã hoá bằng SECRET_KEY."""
+    env = {"host": settings.smtp_host, "port": settings.smtp_port, "ssl": settings.smtp_ssl,
+           "user": settings.smtp_user, "password": settings.smtp_password, "from": settings.smtp_from,
+           "from_name": settings.smtp_from_name, "reply_to": settings.smtp_reply_to}
+    with database.SessionLocal() as db:
+        rows = {r.key[len(PREFIX):]: r.value for r in db.scalars(
+            select(AppSetting).where(AppSetting.key.like(PREFIX + "%")))}
+    if not rows:
+        return {**env, "source": "env"}
+    conf = {
+        "host": rows.get("host", ""), "port": int(rows.get("port") or 587), "ssl": rows.get("ssl") == "1",
+        "user": rows.get("user", ""), "password": unseal(rows.get("password", ""), settings.secret_key),
+        "from": rows.get("from", ""), "from_name": rows.get("from_name", ""), "reply_to": rows.get("reply_to", ""),
+    }
+    return {**conf, "source": "web"}
+
+
+def save_smtp(values: dict, keep_password: bool) -> dict:
+    """Lưu cấu hình từ trang quản trị. keep_password: giữ mật khẩu cũ khi ô mật khẩu để trống."""
+    current = smtp_config()
+    password = current["password"] if keep_password else values.get("password", "")
+    if password and not settings.secret_key:
+        raise RunnerDataError("Chưa có SECRET_KEY để mã hoá mật khẩu. Chạy: python manage.py ensure-secret")
+    stored = {
+        "host": values["host"].strip(), "port": str(int(values["port"])), "ssl": "1" if values["ssl"] else "0",
+        "user": values["user"].strip(), "password": seal(password, settings.secret_key) if password else "",
+        "from": values["from"].strip(), "from_name": values["from_name"].strip(),
+        "reply_to": values["reply_to"].strip(),
+    }
+    with database.SessionLocal.begin() as db:
+        for key, value in stored.items():
+            db.merge(AppSetting(key=PREFIX + key, value=value))
+    return smtp_config()
+
+
+def _connect(conf: dict | None = None) -> smtplib.SMTP:
+    conf = conf or smtp_config()
+    if not (conf["host"] and conf["from"]):
+        raise RunnerDataError("Chưa khai báo máy chủ SMTP và địa chỉ gửi (trang quản trị > Email (SMTP)).")
     context = ssl.create_default_context()
-    if settings.smtp_ssl:
-        server = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=30, context=context)
+    if conf["ssl"]:
+        server = smtplib.SMTP_SSL(conf["host"], conf["port"], timeout=30, context=context)
     else:
-        server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30)
+        server = smtplib.SMTP(conf["host"], conf["port"], timeout=30)
         server.starttls(context=context)
-    if settings.smtp_user:
-        server.login(settings.smtp_user, settings.smtp_password)
+    if conf["user"]:
+        server.login(conf["user"], conf["password"])
     return server
+
+
+def send_test(to: str, conf: dict | None = None) -> None:
+    """Gửi một email thử để kiểm tra cấu hình."""
+    conf = conf or smtp_config()
+    msg = EmailMessage()
+    msg["Subject"] = "Email thử từ Dashboard HCMIU Run Data"
+    msg["From"] = formataddr((conf["from_name"] or "HCMIU Run", conf["from"]))
+    msg["To"] = to
+    msg.set_content("Cấu hình SMTP hoạt động. Hệ thống đã sẵn sàng gửi email cho vận động viên.\n")
+    server = _connect(conf)
+    try:
+        server.send_message(msg)
+    finally:
+        try:
+            server.quit()
+        except smtplib.SMTPException:
+            pass
 
 
 def send(slug: str, template: Path | None = None, resend: bool = False, bibs: list[str] | None = None,
@@ -133,22 +194,23 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
         return stats
     for runner, profile in rows[:1]:   # kiểm tra mẫu trước khi kết nối
         render(subject, body, fields(event, runner, profile, link))
-    sender = formataddr((settings.smtp_from_name or event.name, settings.smtp_from))
-    server = _connect()
+    conf = smtp_config()
+    sender = formataddr((conf["from_name"] or event.name, conf["from"]))
+    server = _connect(conf)
     try:
         for i, (runner, profile) in enumerate(rows):
             title, text = render(subject, body, fields(event, runner, profile, link))
             msg = EmailMessage()
             msg["Subject"], msg["From"], msg["To"] = title, sender, profile.email
-            msg["Message-ID"] = make_msgid(domain=settings.smtp_from.rpartition("@")[2] or None)
-            if settings.smtp_reply_to:
-                msg["Reply-To"] = settings.smtp_reply_to
+            msg["Message-ID"] = make_msgid(domain=conf["from"].rpartition("@")[2] or None)
+            if conf["reply_to"]:
+                msg["Reply-To"] = conf["reply_to"]
             msg.set_content(text)
             try:
                 try:
                     server.send_message(msg)
                 except smtplib.SMTPServerDisconnected:
-                    server = _connect()
+                    server = _connect(conf)
                     server.send_message(msg)
             except smtplib.SMTPAuthenticationError:
                 raise

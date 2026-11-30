@@ -83,6 +83,14 @@ def need(*perms: str):
     return check
 
 
+def need_system_admin(admin: AdminUser = Depends(get_admin)) -> AdminUser:
+    """Chỉ vai trò Quản trị viên (đơn miễn trừ trách nhiệm, cấu hình SMTP)."""
+    with database.SessionLocal() as db:
+        if not permissions.is_system_admin(db, admin):
+            raise HTTPException(403, "Chỉ tài khoản có vai trò Quản trị viên mới được làm việc này.")
+    return admin
+
+
 def admin_event(slug: str, _admin: AdminUser = Depends(get_admin)) -> Event:
     with database.SessionLocal() as db:
         event = db.scalar(select(Event).where(Event.slug == slug))
@@ -100,6 +108,7 @@ def admin_json(a: AdminUser, db=None) -> dict:
             "pending_setup": a.password_hash.startswith(SETUP_PREFIX),
             "last_login_at": _time(a.last_login_at), "created_at": _time(a.created_at),
             "role_id": role.id if role else None, "role": role.name if role else permissions.ADMIN_ROLE,
+            "is_admin": permissions.is_system_admin(db, a),
             "permissions": sorted(permissions.permissions_of(db, a))}
 
 
@@ -582,7 +591,7 @@ def get_terms(event: Event = Depends(admin_event)):
             "staff_code": bool(conf and conf.staff_code_hash), "secret_key": bool(settings.secret_key)}
 
 
-@router.put("/events/{slug}/terms", dependencies=[Depends(need("terms"))])
+@router.put("/events/{slug}/terms", dependencies=[Depends(need_system_admin)])
 def put_terms(body: TermsRequest, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
     try:
         runners.set_terms(event.slug, body.text)
@@ -858,3 +867,75 @@ def put_features(body: dict[str, bool], event: Event = Depends(admin_event),
     if changed:
         log_action(admin.username, "Bật/tắt chức năng", f"{event.slug}: {', '.join(changed)}")
     return {"values": values, "catalog": features.describe()}
+
+
+# ---------- Email (SMTP): chỉ Quản trị viên ----------
+
+class SmtpBody(BaseModel):
+    host: str = Field("", max_length=200)
+    port: int = Field(587, ge=1, le=65535)
+    ssl: bool = False
+    user: str = Field("", max_length=200)
+    password: str = Field("", max_length=500)
+    keep_password: bool = True        # ô mật khẩu để trống = giữ mật khẩu đã lưu
+    from_: str = Field("", max_length=200, alias="from")
+    from_name: str = Field("", max_length=200)
+    reply_to: str = Field("", max_length=200)
+
+
+class SmtpTest(BaseModel):
+    to: str = Field(max_length=200)
+
+
+def smtp_json(conf: dict) -> dict:
+    """Không bao giờ trả mật khẩu về trình duyệt, chỉ báo đã có hay chưa."""
+    return {"host": conf["host"], "port": conf["port"], "ssl": conf["ssl"], "user": conf["user"],
+            "has_password": bool(conf["password"]), "from": conf["from"], "from_name": conf["from_name"],
+            "reply_to": conf["reply_to"], "source": conf["source"], "secret_key": bool(settings.secret_key)}
+
+
+EMAIL = r"[^@\s]+@[^@\s]+\.[^@\s]+"
+
+
+@router.get("/smtp", dependencies=[Depends(need_system_admin)])
+def get_smtp():
+    from . import mailer
+    return smtp_json(mailer.smtp_config())
+
+
+@router.put("/smtp")
+def put_smtp(body: SmtpBody, admin: AdminUser = Depends(need_system_admin)):
+    from . import mailer
+    for value, label in ((body.from_, "Địa chỉ gửi"), (body.reply_to, "Địa chỉ trả lời")):
+        if value.strip() and not re.fullmatch(EMAIL, value.strip()):
+            raise HTTPException(400, f"{label} không phải email hợp lệ.")
+    if body.host.strip() and not re.fullmatch(r"[A-Za-z0-9.-]{1,200}", body.host.strip()):
+        raise HTTPException(400, "Máy chủ SMTP không hợp lệ (vd. smtp.gmail.com).")
+    values = body.model_dump(by_alias=True)
+    try:
+        conf = mailer.save_smtp(values, keep_password=body.keep_password and not body.password)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Cập nhật cấu hình SMTP",
+               f"{conf['host']}:{conf['port']} gửi từ {conf['from']}" + (" (đổi mật khẩu)" if body.password else ""))
+    return smtp_json(conf)
+
+
+@router.post("/smtp/test")
+def test_smtp(body: SmtpTest, admin: AdminUser = Depends(need_system_admin)):
+    import smtplib
+
+    from . import mailer
+    to = body.to.strip()
+    if not re.fullmatch(EMAIL, to):
+        raise HTTPException(400, "Email nhận thử không hợp lệ.")
+    try:
+        mailer.send_test(to)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except smtplib.SMTPAuthenticationError:
+        raise HTTPException(400, "Máy chủ SMTP từ chối đăng nhập: kiểm tra tài khoản và mật khẩu (Gmail cần App Password).") from None
+    except (smtplib.SMTPException, OSError) as exc:
+        raise HTTPException(400, f"Không gửi được: {exc}") from None
+    log_action(admin.username, "Gửi email thử", to)
+    return {"ok": True}

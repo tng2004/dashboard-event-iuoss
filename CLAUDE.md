@@ -78,6 +78,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Không ghi, sửa hay xoá ảnh gốc. Thư mục nguồn không được nằm trong thư mục media.
 - VĐV (`Runner`) nhận diện theo `(event_id, bib)`. Import chỉ thêm/cập nhật, không xoá VĐV vắng mặt trong file, và giữ nguyên ảnh, chứng nhận, trạng thái đã có. Điều khoản và mã nhân viên nằm ở bảng `event_settings` (không thêm cột vào `events`). VĐV phải xác nhận lại khi `terms_updated_at` mới hơn `terms_accepted_at`.
 - Thông tin thêm của VĐV (CCCD dạng HMAC, ngày sinh, email, đối tượng, check-in, người nhận thay) ở bảng `runner_profiles`. VĐV đăng nhập bằng CCCD hoặc SĐT + ngày sinh; đổi `SECRET_KEY` thì phải import lại để CCCD khớp.
+- Đơn miễn trừ trách nhiệm (`PUT .../terms`) và cấu hình SMTP (`/api/admin/smtp`) chỉ vai trò Quản trị viên (`Depends(need_system_admin)`), không cấp qua ma trận quyền. Cấu hình SMTP lưu ở bảng `app_settings` (ưu tiên hơn `.env`), mật khẩu mã hoá bằng `security.seal` với `SECRET_KEY`.
 - Tài khoản admin chưa có dòng trong `admin_user_roles` (tạo bằng `add-admin`) là Quản trị viên. Luôn phải còn ít nhất một tài khoản hoạt động có quyền `admins`.
 - File tĩnh bị Cloudflare cache 4 giờ: sửa CSS/JS thì tăng `?v=` trong thẻ `<link>`/`<script>` của trang HTML.
 - Mã QR nhận áo không lưu DB: là `runner_id.HMAC(SECRET_KEY)`. Đánh dấu nhận áo bằng một câu `UPDATE ... WHERE shirt_received_at IS NULL` để hai máy quét cùng lúc không phát trùng. QR tạo bằng `cv2.QRCodeEncoder` (không thêm thư viện).

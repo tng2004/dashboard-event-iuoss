@@ -14,7 +14,7 @@ PERMISSIONS = {
     "certs": ("Ảnh & chứng nhận: gán chứng nhận, xuất ảnh VĐV", "Dữ liệu"),
     "events": ("Tạo, sửa, đóng/mở sự kiện", "Hệ thống"),
     "landing": ("Bật/tắt chức năng, ẩn/hiện nội dung landing", "Hệ thống"),
-    "terms": ("Điều khoản & mã nhân viên phát áo", "Hệ thống"),
+    "terms": ("Mã nhân viên phát áo", "Hệ thống"),
     "admins": ("Tài khoản, vai trò & ma trận quyền", "Hệ thống"),
     "logs": ("Xem và xuất nhật ký thao tác", "Hệ thống"),
 }
@@ -53,6 +53,13 @@ def role_of(db, admin_id: int) -> AdminRole | None:
     link = db.get(AdminUserRole, admin_id)
     role = db.get(AdminRole, link.role_id) if link else None
     return role or db.scalar(select(AdminRole).where(AdminRole.is_system).order_by(AdminRole.id))
+
+
+def is_system_admin(db, admin: AdminUser) -> bool:
+    """Vai trò Quản trị viên (hệ thống). Một số phần (đơn miễn trừ, SMTP) chỉ vai trò này được làm,
+    không cấp qua ma trận quyền."""
+    role = role_of(db, admin.id)
+    return role is None or role.is_system
 
 
 def permissions_of(db, admin: AdminUser) -> set[str]:

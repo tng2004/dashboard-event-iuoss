@@ -165,6 +165,15 @@ class EventOption(Base):
     value: Mapped[str] = mapped_column(String(500), default="")
 
 
+class AppSetting(Base):
+    """Cấu hình chung chỉnh trên trang quản trị (vd. SMTP). Giá trị bí mật lưu đã mã hoá (security.seal)."""
+    __tablename__ = "app_settings"
+    __table_args__ = (MYSQL,)
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
 class AdminRole(Base):
     """Vai trò của tài khoản quản trị; quyền lưu dạng danh sách mã cách nhau bởi dấu phẩy (xem app/permissions.py)."""
     __tablename__ = "admin_roles"

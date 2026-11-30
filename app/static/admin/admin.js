@@ -6,7 +6,7 @@ const VIEWS = {
   overview: ["Vận hành", "Tổng quan"], pickup: ["Vận hành", "Phát áo"],
   runners: ["Dữ liệu", "Vận động viên"], import: ["Dữ liệu", "Nhập dữ liệu"], photos: ["Dữ liệu", "Ảnh & chứng nhận"],
   events: ["Hệ thống", "Sự kiện"], landing: ["Hệ thống", "Landing & chức năng"],
-  terms: ["Hệ thống", "Điều khoản & mã phát áo"],
+  terms: ["Hệ thống", "Mã phát áo"], waiver: ["Hệ thống", "Miễn trừ trách nhiệm"], smtp: ["Hệ thống", "Email (SMTP)"],
   admins: ["Người dùng", "Người dùng"], roles: ["Người dùng", "Phân quyền"], logs: ["Người dùng", "Nhật ký thao tác"],
 };
 /* Quyền cần để mở từng trang (có một trong các quyền là đủ); không có trong danh sách thì ai cũng mở được. */
@@ -15,7 +15,9 @@ const VIEW_PERMS = {
   events: ["events"], landing: ["landing"], terms: ["terms"], admins: ["admins"], roles: ["admins"], logs: ["logs"],
 };
 const can = (...perms) => Boolean(me && perms.some((p) => me.permissions.includes(p)));
-const canView = (name) => !VIEW_PERMS[name] || can(...VIEW_PERMS[name]);
+/* Trang chỉ vai trò Quản trị viên được vào (không cấp qua ma trận quyền). */
+const ADMIN_ONLY = new Set(["waiver", "smtp"]);
+const canView = (name) => (ADMIN_ONLY.has(name) ? Boolean(me && me.is_admin) : !VIEW_PERMS[name] || can(...VIEW_PERMS[name]));
 const KINDS = { run: "Giải chạy", graduation: "Lễ tốt nghiệp", other: "Sự kiện" };
 const fmt = new Intl.NumberFormat("vi-VN");
 const n = (v) => fmt.format(v || 0);
@@ -633,20 +635,80 @@ function publicUrl(path) {
 async function loadTerms() {
   if (!slug) return;
   const t = await api(evPath("/terms"));
-  $("terms-text").value = t.text || "";
-  $("terms-updated").textContent = t.updated_at ? `Cập nhật ${when(t.updated_at)}` : "Chưa đặt";
   $("code-state").textContent = t.staff_code ? (t.secret_key ? "Đang bật phát áo bằng QR" : "Đã có mã, nhưng thiếu SECRET_KEY") : "Chưa đặt mã";
   $("code-state").className = "tag " + (t.staff_code && t.secret_key ? "ok" : "warn");
   $("code-link").textContent = staffUrl();
   $("code-link").href = staffUrl();
 }
+/* ---------- Đơn miễn trừ trách nhiệm (chỉ Quản trị viên) ---------- */
+async function loadWaiver() {
+  if (!slug) return;
+  const [t, data] = await Promise.all([api(evPath("/terms")), api("/overview")]);
+  events = data.events;
+  const e = ev();
+  $("terms-text").value = t.text || "";
+  $("terms-updated").textContent = t.updated_at ? `Cập nhật ${when(t.updated_at)}` : "Chưa có nội dung";
+  $("wv-accepted").textContent = n(e ? e.terms_accepted : 0);
+  $("wv-total").textContent = n(e ? e.runners : 0);
+  setBar("wv-bar", e ? e.terms_accepted : 0, e && e.has_terms ? e.runners : 0);
+}
 $("terms-form").onsubmit = (e) => {
   e.preventDefault();
-  if (!confirmText("Lưu điều khoản mới? Mọi VĐV đã xác nhận bản cũ sẽ phải xác nhận lại.")) return;
+  if (!$("terms-text").value.trim()) { toast("Nội dung đơn miễn trừ đang trống.", true); return; }
+  if (!confirmText("Lưu đơn miễn trừ trách nhiệm? Mọi VĐV đã xác nhận bản cũ sẽ phải xác nhận lại.")) return;
   busy(e.submitter, async () => {
     await api(evPath("/terms"), { method: "PUT", json: { text: $("terms-text").value } });
-    toast("Đã lưu điều khoản.");
-    await loadTerms();
+    toast("Đã lưu đơn miễn trừ trách nhiệm.");
+    await loadWaiver();
+  });
+};
+
+/* ---------- Email (SMTP) (chỉ Quản trị viên) ---------- */
+async function loadSmtp() {
+  const c = await api("/smtp");
+  $("smtp-host").value = c.host || "";
+  $("smtp-port").value = c.port || 587;
+  $("smtp-ssl").checked = Boolean(c.ssl);
+  $("smtp-user").value = c.user || "";
+  $("smtp-pass").value = "";
+  $("smtp-pass-hint").textContent = c.has_password ? "(đã lưu; để trống nếu không đổi)" : "(chưa có)";
+  $("smtp-from").value = c.from || "";
+  $("smtp-name").value = c.from_name || "";
+  $("smtp-reply").value = c.reply_to || "";
+  const ready = c.host && c.from;
+  $("smtp-state").textContent = ready ? (c.source === "env" ? "Đang dùng cấu hình trong .env" : "Đã cấu hình") : "Chưa cấu hình";
+  $("smtp-state").className = "tag " + (ready ? "ok" : "warn");
+  $("smtp-result").hidden = true;
+}
+$("smtp-form").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const password = $("smtp-pass").value;
+    await api("/smtp", { method: "PUT", json: {
+      host: $("smtp-host").value.trim(), port: Number($("smtp-port").value) || 587, ssl: $("smtp-ssl").checked,
+      user: $("smtp-user").value.trim(), password, keep_password: !password,
+      from: $("smtp-from").value.trim(), from_name: $("smtp-name").value.trim(), reply_to: $("smtp-reply").value.trim() } });
+    toast("Đã lưu cấu hình SMTP.");
+    await loadSmtp();
+  });
+};
+$("smtp-port").onchange = () => {
+  if ($("smtp-port").value === "465") $("smtp-ssl").checked = true;
+  if ($("smtp-port").value === "587") $("smtp-ssl").checked = false;
+};
+$("smtp-test").onsubmit = (e) => {
+  e.preventDefault();
+  busy(e.submitter, async () => {
+    const box = $("smtp-result");
+    try {
+      await api("/smtp/test", { json: { to: $("smtp-to").value.trim() } });
+      box.className = "result-box";
+      box.textContent = `Đã gửi email thử tới ${$("smtp-to").value.trim()}. Kiểm tra hộp thư (cả mục Spam).`;
+    } catch (error) {
+      box.className = "result-box err";
+      box.textContent = error.message;
+    }
+    box.hidden = false;
   });
 };
 $("code-form").onsubmit = (e) => {
@@ -893,7 +955,7 @@ const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
   runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: loadTerms,
-  admins: loadAdmins, roles: loadMatrix, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
+  admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: loadSmtp, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };
 

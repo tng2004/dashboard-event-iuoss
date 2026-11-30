@@ -700,3 +700,64 @@ def test_staff_page_on_admin_host(client, monkeypatch):
         img[int(y):int(y) + 8, int(x):int(x) + 8] = 0
     link = cv2.QRCodeDetector().detectAndDecode(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))[0]
     assert link.startswith("https://dash.example.com/staff?e=pickup&t=")
+
+
+def test_waiver_and_smtp_admin_only(client, monkeypatch):
+    """Đơn miễn trừ và SMTP: chỉ vai trò Quản trị viên; mật khẩu SMTP mã hoá, không trả về trình duyệt."""
+    from app import mailer
+    from app.db import AdminUser, AppSetting
+
+    add_event("wv", TMP, kind="run")
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="qtv", password_hash=hash_code("mat-khau-qtv")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "qtv", "password": "mat-khau-qtv"})
+            .json()["session"]}
+    assert client.get(f"{api}/me", headers=boss).json()["is_admin"] is True
+    roles = {r["name"]: r["id"] for r in client.get(f"{api}/roles", headers=boss).json()["roles"]}
+    client.post(f"{api}/admins", headers=boss, json={"username": "dieuhanh", "password": "12345678",
+                                                     "role_id": roles["Điều hành"]})
+    ops = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "dieuhanh", "password": "12345678"})
+           .json()["session"]}
+    assert client.get(f"{api}/me", headers=ops).json()["is_admin"] is False
+
+    # Điều hành có quyền "terms" (mã phát áo) nhưng không sửa được đơn miễn trừ
+    assert client.put(f"{api}/events/wv/staff-code", headers=ops, json={"code": "quay-wv-1"}).status_code == 200
+    denied = client.put(f"{api}/events/wv/terms", headers=ops, json={"text": "Bản của điều hành"})
+    assert denied.status_code == 403 and "Quản trị viên" in denied.json()["detail"]
+    assert client.put(f"{api}/events/wv/terms", headers=boss, json={"text": "Tôi tự chịu trách nhiệm."}).status_code == 200
+    assert client.get(f"{api}/events/wv/terms", headers=boss).json()["text"] == "Tôi tự chịu trách nhiệm."
+
+    # SMTP
+    for method, path in (("GET", "/smtp"), ("PUT", "/smtp"), ("POST", "/smtp/test")):
+        assert client.request(method, f"{api}{path}", headers=ops, json={"to": "a@b.cd"}).status_code == 403
+    body = {"host": "smtp.example.com", "port": 587, "ssl": False, "user": "btc@example.com",
+            "password": "app-password-bi-mat", "keep_password": False, "from": "btc@example.com",
+            "from_name": "HCMIU Run", "reply_to": ""}
+    saved = client.put(f"{api}/smtp", headers=boss, json=body).json()
+    assert saved["has_password"] and saved["source"] == "web" and "password" not in saved
+    assert "app-password-bi-mat" not in client.get(f"{api}/smtp", headers=boss).text
+    with database.SessionLocal() as db:
+        stored = db.get(AppSetting, "smtp.password").value
+    assert stored.startswith("v1:") and "app-password" not in stored
+    assert mailer.smtp_config()["password"] == "app-password-bi-mat"
+    # để trống mật khẩu khi lưu lại thì giữ mật khẩu cũ
+    client.put(f"{api}/smtp", headers=boss, json={**body, "password": "", "keep_password": True, "port": 465, "ssl": True})
+    assert mailer.smtp_config()["password"] == "app-password-bi-mat" and mailer.smtp_config()["port"] == 465
+    assert client.put(f"{api}/smtp", headers=boss, json={**body, "from": "khong-phai-email"}).status_code == 400
+
+    sent = []
+
+    class FakeSSL:
+        def __init__(self, host, port, **k): sent.append((host, port))
+        def login(self, user, password): sent.append((user, password))
+        def send_message(self, msg): sent.append(msg["To"])
+        def quit(self): pass
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", FakeSSL)
+    assert client.post(f"{api}/smtp/test", headers=boss, json={"to": "nhan@example.com"}).status_code == 200
+    assert sent == [("smtp.example.com", 465), ("btc@example.com", "app-password-bi-mat"), "nhan@example.com"]
+    assert client.post(f"{api}/smtp/test", headers=boss, json={"to": "sai"}).status_code == 400
+    # dọn để test khác (dùng cấu hình .env) không bị ảnh hưởng
+    with database.SessionLocal.begin() as db:
+        db.query(AppSetting).delete()

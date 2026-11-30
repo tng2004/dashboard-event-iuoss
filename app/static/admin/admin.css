@@ -313,3 +313,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
 .toolbar .date { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .toolbar .date input { width: auto; }
 .table select.role-pick { width: auto; min-width: 140px; padding-block: 4px; }
+
+/* trang đơn miễn trừ: số VĐV đã xác nhận */
+.stat-inline { display: flex; align-items: baseline; gap: 8px; }
+.stat-inline b { font-size: 34px; font-weight: 700; color: var(--night); }
+.stat-inline span { color: var(--muted); }
