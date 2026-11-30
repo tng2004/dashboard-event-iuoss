@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Album ảnh sự kiện (giải chạy, lễ tốt nghiệp...): người tham gia gửi selfie hoặc nhập số BIB để tìm ảnh có mình. Với giải chạy còn có trang vận động viên (`/runner?e=<slug>`): đăng nhập bằng số BIB + số điện thoại để xem thông tin đăng ký, size áo, xác nhận điều khoản cam kết, lấy mã QR nhận áo, gửi ảnh sau khi chạy và tải chứng nhận (e-certificate). Nhân viên phát áo dùng `/staff?e=<slug>`, đăng nhập bằng tài khoản dashboard có quyền `pickup`: quét QR (camera, máy quét cầm tay) bằng camera điện thoại (QR là đường dẫn tới trang này) hoặc nhập số BIB.
+Album ảnh sự kiện (giải chạy, lễ tốt nghiệp...): người tham gia gửi selfie hoặc nhập số BIB để tìm ảnh có mình. Với giải chạy còn có trang vận động viên (`/runner?e=<slug>`): đăng nhập bằng số BIB + số điện thoại để xem thông tin đăng ký, size áo, xác nhận điều khoản cam kết, lấy mã QR nhận áo, gửi ảnh sau khi chạy và tải chứng nhận (e-certificate). Nhân viên phát áo dùng `/staff?e=<slug>`, đăng nhập bằng tài khoản dashboard có quyền `pickup`: quét QR (camera trong trang: `BarcodeDetector` nếu trình duyệt có, không thì gửi khung hình JPEG lên `/staff/scan` để OpenCV đọc trong bộ nhớ, không lưu; hoặc máy quét cầm tay) bằng camera điện thoại (QR là đường dẫn tới trang này) hoặc nhập số BIB.
 
 Stack: Python 3.12, FastAPI, SQLAlchemy 2, MySQL 8 (test dùng SQLite), YuNet (tìm mặt) + SFace (OpenCV) + face_recognition (dlib), RapidOCR, OpenCV. Frontend là HTML/CSS/JS thuần, không có bước build. Chạy trên Windows.
 

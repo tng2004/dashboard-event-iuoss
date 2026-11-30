@@ -211,6 +211,18 @@ def qr_svg(text: str, module: int = 8, quiet: int = 4) -> str:
             f'<path fill="#000" d="{path}"/></svg>')
 
 
+def read_qr(data: bytes) -> str:
+    """Đọc mã QR trong một khung hình camera (trang quầy trên iPhone/máy tính không có BarcodeDetector).
+    Khung hình nhỏ (~720 px) nên chỉ mất vài chục ms; không lưu ảnh."""
+    img = fit(decode(data, max_pixels=4_000_000), 1280)
+    detector = cv2.QRCodeDetector()
+    text, _, _ = detector.detectAndDecode(img)
+    if not text:   # thử thêm ảnh xám tăng tương phản cho màn hình điện thoại bị chói
+        gray = cv2.equalizeHist(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+        text, _, _ = detector.detectAndDecode(gray)
+    return text or ""
+
+
 def normalize_photo(data: bytes, *, max_pixels: int, max_side: int) -> bytes:
     """Giải mã, xoay đúng chiều, thu nhỏ và nén lại thành JPEG (bỏ EXIF, kể cả vị trí GPS)."""
     return to_jpeg(fit(decode(data, max_pixels), max_side), 90)

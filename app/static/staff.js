@@ -287,14 +287,42 @@ function saveOptions() {
 }
 for (const id of ["opt-scanner", "opt-auto-checkin", "opt-beep"]) $(id).onchange = saveOptions;
 
-/* ---------- Quét bằng camera ngay trong trang (trình duyệt có BarcodeDetector, vd. Chrome Android) ---------- */
+/* ---------- Quét bằng camera ngay trong trang ----------
+   Trình duyệt có BarcodeDetector (Chrome Android, macOS) tự đọc QR; máy khác (iPhone, Chrome trên Windows)
+   gửi từng khung hình nhỏ lên máy chủ đọc bằng OpenCV. */
 let camStream = null;
 let camTimer = 0;
-const canDetect = "BarcodeDetector" in window && Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-$("cam-open").hidden = !canDetect;
-$("cam-note").textContent = canDetect
+const canCamera = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const nativeQr = "BarcodeDetector" in window;
+$("cam-open").hidden = !canCamera;
+$("cam-note").textContent = canCamera
   ? "Nút \"Quét camera\" quét mã QR ngay trong trang này, không cần mở tab mới."
-  : "Trình duyệt này không quét được trong trang: dùng ứng dụng Camera của điện thoại quét mã QR, trang quầy sẽ tự mở đúng VĐV.";
+  : "Trình duyệt này không mở được camera trong trang: dùng ứng dụng Camera của điện thoại quét mã QR, trang quầy sẽ tự mở đúng VĐV.";
+
+/* Đọc QR của khung hình hiện tại: trả nội dung mã hoặc "". */
+async function makeReader(video) {
+  if (nativeQr) {
+    try {
+      const formats = await BarcodeDetector.getSupportedFormats();
+      if (formats.includes("qr_code")) {
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        return async () => ((await detector.detect(video))[0] || {}).rawValue || "";
+      }
+    } catch { /* không dùng được, chuyển sang máy chủ */ }
+  }
+  const canvas = document.createElement("canvas");
+  return async () => {
+    if (!video.videoWidth) return "";
+    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.8));
+    if (!blob) return "";
+    const result = await api(`${base}/scan`, { method: "POST", body: blob, headers: { "Content-Type": "image/jpeg" } });
+    return result.text || "";
+  };
+}
 
 function stopCamera() {
   clearTimeout(camTimer);
@@ -306,23 +334,27 @@ function stopCamera() {
 }
 
 async function startCamera() {
-  const detector = new BarcodeDetector({ formats: ["qr_code"] });
   camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
   const video = $("cam-video");
   video.srcObject = camStream;
   $("cam").hidden = false;
   await video.play();
+  const read = await makeReader(video);
   const tick = async () => {
     if (!camStream) return;
+    let delay = nativeQr ? 250 : 400;
     try {
-      const [code] = await detector.detect(video);
-      if (code && tokenFrom(code.rawValue)) {
+      const text = await read();
+      if (text && tokenFrom(text)) {
         stopCamera();
-        run(() => scan(code.rawValue));
+        run(() => scan(text));
         return;
       }
-    } catch { /* khung hình chưa sẵn sàng */ }
-    camTimer = setTimeout(tick, 250);
+    } catch (error) {
+      if (error.status === 401) { stopCamera(); return; }
+      delay = 1500;   // mạng chập chờn hoặc quét quá nhanh: chậm lại
+    }
+    if (camStream) camTimer = setTimeout(tick, delay);
   };
   tick();
 }

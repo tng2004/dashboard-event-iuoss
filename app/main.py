@@ -14,6 +14,7 @@ from typing import Literal
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
     app.state.runner_sessions = SessionStore(settings.runner_session_ttl, 50000)
     app.state.staff_sessions = SessionStore(settings.staff_session_ttl, 2000)
     app.state.login_fail_limit = RateLimiter(settings.login_fail_per_minute)
+    app.state.scan_limit = RateLimiter(240)   # khung hình camera gửi lên đọc QR, theo phiên quầy
     app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
     app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
     app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024))
@@ -590,6 +592,23 @@ def staff_search(q: str = "", event: Event = Depends(get_staff)):
     return {"results": [{"bib": r.bib, "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
                          "received": bool(r.shirt_received_at), "token": runners.pickup_token(event.id, r.id)}
                         for r in rows]}
+
+
+@api.post("/events/{slug}/staff/scan")
+async def staff_scan(request: Request, event: Event = Depends(get_staff),
+                     x_staff_session: str = Header("", max_length=64)):
+    """Đọc QR từ một khung hình camera (JPEG) cho máy không tự đọc được (iPhone, Chrome trên Windows).
+    Khung hình chỉ xử lý trong bộ nhớ, không lưu."""
+    if request.app.state.scan_limit.retry_after(x_staff_session):
+        raise HTTPException(429, "Quét quá nhanh, chờ một chút rồi thử lại.", headers={"Retry-After": "5"})
+    data = await request.body()
+    if not data or len(data) > 1_500_000:
+        raise HTTPException(413, "Khung hình quá lớn.")
+    try:
+        text = await run_in_threadpool(vision.read_qr, data)
+    except vision.BadImage as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"text": text}
 
 
 @api.get("/events/{slug}/staff/stats")

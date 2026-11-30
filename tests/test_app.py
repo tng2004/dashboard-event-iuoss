@@ -356,6 +356,16 @@ def test_terms_qr_and_shirt_pickup(client):
     logged = staff_login(" QUAYPK ", "mat-khau-quay").json()
     assert logged["username"] == "quaypk"
     staff = {"X-Staff-Session": logged["session"]}
+
+    # camera trên máy không tự đọc QR: gửi khung hình JPEG, máy chủ đọc bằng OpenCV
+    frame = cv2.imencode(".jpg", cv2.copyMakeBorder(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR), 80, 80, 80, 80,
+                                                    cv2.BORDER_CONSTANT, value=(90, 90, 90)))[1].tobytes()
+    scanned = client.post(f"{staff_url}/scan", content=frame, headers={**staff, "Content-Type": "image/jpeg"})
+    assert scanned.json()["text"] == link
+    blank = cv2.imencode(".jpg", np.full((200, 200, 3), 128, np.uint8))[1].tobytes()
+    assert client.post(f"{staff_url}/scan", content=blank, headers=staff).json()["text"] == ""
+    assert client.post(f"{staff_url}/scan", content=frame).status_code == 401
+    assert client.post(f"{staff_url}/scan", content=b"not an image", headers=staff).status_code == 400
     assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 0}
     found = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()
     assert (found["bib"], found["shirt_size"], found["terms_accepted"]) == ("501", "M", True)
