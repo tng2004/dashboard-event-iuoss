@@ -34,13 +34,13 @@ Cảm ơn bạn đã đăng ký tham gia {su_kien}. Thông tin của bạn:
   • Size áo: {size_ao}
 
 Nhận BIB và Race Kit:
-  • Thời gian: 08:30 – 16:00, ngày 02 – 03.12.2026
+  • Thời gian: 08:30 – 16:00, ngày 02 – 03.12.2026 (thứ Tư, thứ Năm)
   • Địa điểm: Sảnh A1, Trường Đại học Quốc tế
-  • Không đến nhận được: khai báo người nhận thay trên Không gian Runner trước khi nhờ người khác đi nhận.
+  • Không đến nhận được: VĐV vui lòng đăng ký thông tin người nhận thay tại Không gian Runner trước ngày nhận BIB và Race Kit.
 
-Mời bạn đăng nhập Không gian Runner để:
+Thân mời VĐV truy cập Không gian Runner để:
   1. Đọc và xác nhận đơn miễn trừ trách nhiệm (bắt buộc trước khi nhận đồ và thi đấu)
-  2. Lấy thẻ VĐV có mã QR để nhận racekit và check-in ngày Raceday
+  2. Lấy thẻ VĐV có mã QR để nhận racekit và check-in ngày Raceday 04/12/2026 (thứ Sáu).
 
 Đăng nhập tại: {link}
 Dùng số CCCD, hoặc số điện thoại đã đăng ký kèm ngày sinh.
