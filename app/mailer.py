@@ -3,6 +3,7 @@ import csv
 import logging
 import smtplib
 import ssl
+import threading
 import time
 from datetime import datetime
 from email.message import EmailMessage
@@ -16,6 +17,7 @@ from . import db as database
 from .config import settings
 from .db import AppSetting, Event, Runner, RunnerProfile
 from .runners import RunnerDataError
+from .mailpass import build_html
 from .security import seal, unseal
 
 log = logging.getLogger("album.mail")
@@ -254,7 +256,8 @@ def send_test(to: str, conf: dict | None = None) -> None:
 
 def send_sample(to: str, subject: str, body: str) -> None:
     """Gửi thử mẫu email (điền dữ liệu mẫu) tới một địa chỉ."""
-    title, text = render(*check_template(subject, body), sample_fields())
+    values = sample_fields()
+    title, text = render(*check_template(subject, body), values)
     conf = smtp_config()
     msg = EmailMessage()
     msg["Subject"] = "[Thử] " + title
@@ -263,6 +266,7 @@ def send_sample(to: str, subject: str, body: str) -> None:
     if conf["reply_to"]:
         msg["Reply-To"] = conf["reply_to"]
     msg.set_content(text)
+    msg.add_alternative(build_html(values, text), subtype="html")
     server = _connect(conf)
     try:
         server.send_message(msg)
@@ -274,7 +278,7 @@ def send_sample(to: str, subject: str, body: str) -> None:
 
 
 def send(slug: str, template: Path | None = None, resend: bool = False, bibs: list[str] | None = None,
-         limit: int = 0, delay: float = 1.0, progress=print) -> dict:
+         limit: int = 0, delay: float = 1.0, progress=print, stop=None) -> dict:
     """Gửi từng email, ghi email_sent_at ngay sau mỗi lần gửi được (dừng giữa chừng thì chạy lại là gửi tiếp)."""
     subject, body = load_template(template)
     link = portal_link(slug)
@@ -289,13 +293,17 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
     server = _connect(conf)
     try:
         for i, (runner, profile) in enumerate(rows):
-            title, text = render(subject, body, fields(event, runner, profile, link))
+            if stop is not None and stop.is_set():
+                break
+            values = fields(event, runner, profile, link)
+            title, text = render(subject, body, values)
             msg = EmailMessage()
             msg["Subject"], msg["From"], msg["To"] = title, sender, profile.email
             msg["Message-ID"] = make_msgid(domain=conf["from"].rpartition("@")[2] or None)
             if conf["reply_to"]:
                 msg["Reply-To"] = conf["reply_to"]
             msg.set_content(text)
+            msg.add_alternative(build_html(values, text), subtype="html")
             try:
                 try:
                     server.send_message(msg)
@@ -320,3 +328,66 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
         except smtplib.SMTPException:
             pass
     return stats
+
+
+# ---------- Gửi từ trang quản trị: chạy nền trong tiến trình web, mỗi lúc một đợt ----------
+_job_lock = threading.Lock()
+JOB: dict = {"running": False}
+_stop = threading.Event()
+
+
+def job_status() -> dict:
+    with _job_lock:
+        return dict(JOB, failed=list(JOB.get("failed", [])))
+
+
+def start_job(slug: str, username: str, resend: bool = False, delay: float = 1.0, on_done=None) -> dict:
+    """Bắt đầu gửi cho VĐV chưa nhận email (resend: gửi lại cho tất cả). Đang có đợt chạy thì báo lỗi."""
+    portal_link(slug)
+    conf = smtp_config()
+    if not (conf["host"] and conf["from"]):
+        raise RunnerDataError("Chưa khai báo máy chủ SMTP và địa chỉ gửi.")
+    _, rows = recipients(slug, resend)
+    with _job_lock:
+        if JOB.get("running"):
+            raise RunnerDataError("Đang có một đợt gửi email chưa xong.")
+        JOB.clear()
+        JOB.update(running=True, slug=slug, by=username, total=len(rows), sent=0, failed=[], error="",
+                   started_at=datetime.now().isoformat(timespec="seconds"), finished_at=None, stopped=False)
+    _stop.clear()
+
+    def progress(_line: str) -> None:
+        with _job_lock:
+            JOB["sent"] += 1
+
+    def run() -> None:
+        stats = {"sent": 0, "failed": []}
+        try:
+            stats = send(slug, resend=resend, delay=delay, progress=progress, stop=_stop)
+        except smtplib.SMTPAuthenticationError:
+            JOB["error"] = "Máy chủ SMTP từ chối đăng nhập: kiểm tra tài khoản và mật khẩu (Gmail cần App Password)."
+        except (RunnerDataError, smtplib.SMTPException, OSError) as exc:
+            JOB["error"] = f"Dừng giữa chừng: {exc}"
+        except Exception as exc:   # không để luồng nền chết im lặng
+            log.exception("Lỗi khi gửi email")
+            JOB["error"] = f"Lỗi: {exc}"
+        finally:
+            with _job_lock:
+                JOB.update(running=False, failed=stats["failed"][:200], stopped=_stop.is_set(),
+                           finished_at=datetime.now().isoformat(timespec="seconds"))
+            if on_done:
+                on_done(job_status())
+
+    threading.Thread(target=run, name="send-emails", daemon=True).start()
+    return job_status()
+
+
+def stop_job() -> None:
+    _stop.set()
+
+
+def email_counts(slug: str) -> dict:
+    """Số VĐV có email, đã gửi, chưa gửi."""
+    _, everyone = recipients(slug, resend=True)
+    sent = sum(1 for _, p in everyone if p.email_sent_at)
+    return {"with_email": len(everyone), "sent": sent, "unsent": len(everyone) - sent}

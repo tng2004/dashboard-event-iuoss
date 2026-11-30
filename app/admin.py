@@ -1035,6 +1035,43 @@ def test_mail_template(body: MailTemplateTest, admin: AdminUser = Depends(need_s
     return {"ok": True}
 
 
+class SendEmails(BaseModel):
+    resend: bool = False
+
+
+@router.get("/events/{slug}/emails", dependencies=[Depends(need_system_admin)])
+def email_status(event: Event = Depends(admin_event)):
+    from . import mailer
+    job = mailer.job_status()
+    return {**mailer.email_counts(event.slug), "job": job if job.get("slug") == event.slug else None}
+
+
+@router.post("/events/{slug}/emails/send")
+def send_emails(body: SendEmails, event: Event = Depends(admin_event), admin: AdminUser = Depends(need_system_admin)):
+    """Gửi email thẻ pass cho VĐV (chạy nền, mỗi email cách nhau 1 giây)."""
+    from . import mailer
+
+    def done(job: dict) -> None:
+        log_action(admin.username, "Gửi email báo BIB xong",
+                   f"{event.slug}: đã gửi {job['sent']}/{job['total']}, lỗi {len(job['failed'])}"
+                   + (" (đã dừng)" if job["stopped"] else "") + (f" – {job['error']}" if job["error"] else ""))
+    try:
+        job = mailer.start_job(event.slug, admin.username, resend=body.resend, on_done=done)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Bắt đầu gửi email báo BIB",
+               f"{event.slug}: {job['total']} VĐV" + (" (gửi lại cho tất cả)" if body.resend else ""))
+    return email_status(event)
+
+
+@router.post("/events/{slug}/emails/stop")
+def stop_emails(event: Event = Depends(admin_event), admin: AdminUser = Depends(need_system_admin)):
+    from . import mailer
+    mailer.stop_job()
+    log_action(admin.username, "Dừng gửi email báo BIB", event.slug)
+    return email_status(event)
+
+
 @router.post("/smtp/test")
 def test_smtp(body: SmtpTest, admin: AdminUser = Depends(need_system_admin)):
     import smtplib

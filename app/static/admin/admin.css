@@ -343,3 +343,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
   border: 1px solid var(--line-2); background: var(--surface-2); }
 .pk-proxy b { font-size: 17px; }
 .pk-proxy .check { margin: 8px 0 0; }
+
+/* Gửi email thẻ pass */
+.mail-send { margin-top: 18px; }
+.ms-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
+.ms-counts div { display: grid; padding: 12px 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line-2); }
+.ms-counts span { color: var(--muted); font-size: 13px; }
+.ms-counts b { font-size: 24px; color: var(--night); font-variant-numeric: tabular-nums; }
+#ms-progress { margin-bottom: 12px; }

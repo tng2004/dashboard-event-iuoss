@@ -825,6 +825,50 @@ $("tpl-test").onsubmit = (e) => {
   });
 };
 
+/* ---------- Gửi email thẻ pass cho VĐV (chạy nền trên máy chủ) ---------- */
+let msTimer = 0;
+async function loadSendStatus() {
+  clearTimeout(msTimer);
+  if (!slug) return;
+  const s = await api(evPath("/emails"));
+  $("ms-with").textContent = n(s.with_email);
+  $("ms-sent").textContent = n(s.sent);
+  $("ms-unsent").textContent = n(s.unsent);
+  const job = s.job;
+  const running = Boolean(job && job.running);
+  $("ms-send").hidden = running;
+  $("ms-send").disabled = s.unsent === 0;
+  $("ms-send").textContent = s.unsent ? `Gửi cho ${n(s.unsent)} VĐV chưa nhận email` : "Đã gửi cho tất cả VĐV có email";
+  $("ms-stop").hidden = !running;
+  $("ms-progress").hidden = !job;
+  $("ms-error").hidden = !(job && job.error);
+  $("ms-state").textContent = running ? "Đang gửi" : job ? (job.stopped ? "Đã dừng" : "Đã xong") : "";
+  $("ms-state").className = "tag " + (running ? "warn" : job ? "ok" : "");
+  if (job) {
+    setBar("ms-bar", job.sent, job.total);
+    const failed = job.failed.length ? ` · lỗi ${job.failed.length}: ${job.failed.slice(0, 3).join("; ")}` : "";
+    $("ms-progress-text").textContent = `${n(job.sent)} / ${n(job.total)} email · bắt đầu ${when(job.started_at)} bởi ${job.by}${failed}`;
+    $("ms-error").textContent = job.error || "";
+  }
+  if (running && view === "smtp") msTimer = setTimeout(() => loadSendStatus().catch(() => {}), 2000);
+}
+$("ms-send").onclick = (e) => {
+  const count = $("ms-unsent").textContent;
+  if (!confirmText(`Gửi email thẻ pass cho ${count} VĐV chưa nhận email? Email sẽ được gửi thật, mỗi email cách nhau 1 giây.`)) return;
+  busy(e.currentTarget, async () => {
+    await api(evPath("/emails/send"), { json: { resend: false } });
+    toast("Đã bắt đầu gửi email.");
+    await loadSendStatus();
+  });
+};
+$("ms-stop").onclick = (e) => {
+  busy(e.currentTarget, async () => {
+    await api(evPath("/emails/stop"), { json: {} });
+    toast("Đang dừng sau email hiện tại.");
+    setTimeout(() => loadSendStatus().catch(() => {}), 1500);
+  });
+};
+
 $("smtp-test").onsubmit = (e) => {
   e.preventDefault();
   busy(e.submitter, async () => {
@@ -1084,7 +1128,7 @@ const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
   runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: loadTerms,
-  admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
+  admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); await loadSendStatus(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };
 

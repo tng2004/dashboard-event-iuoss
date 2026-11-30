@@ -55,6 +55,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/permissions.py` | Quyền admin, vai trò mặc định (`admin_roles`, `admin_user_roles`); endpoint dùng `Depends(need("quyền"))` |
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
 | `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
+| `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường, sơ đồ theo cự ly và lịch nhận Race Kit viết thẳng trong `COURSES`/`PICKUP`. Không có mã QR (QR chỉ có sau khi xác nhận miễn trừ) |
 | `manage.py` | CLI quản trị |
 
 ## Ràng buộc cần giữ
@@ -78,6 +79,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Không ghi, sửa hay xoá ảnh gốc. Thư mục nguồn không được nằm trong thư mục media.
 - VĐV (`Runner`) nhận diện theo `(event_id, bib)`. Import chỉ thêm/cập nhật, không xoá VĐV vắng mặt trong file, và giữ nguyên ảnh, chứng nhận, trạng thái đã có. Điều khoản nằm ở bảng `event_settings` (cột `staff_code_hash` không còn dùng, chỉ để sự kiện cũ đã đặt mã coi như đang mở nhận racekit); công tắc mở nhận racekit là `event_options` khoá `pickup.open` (không thêm cột vào `events`). VĐV phải xác nhận lại khi `terms_updated_at` mới hơn `terms_accepted_at`.
 - Thông tin thêm của VĐV (CCCD dạng HMAC, ngày sinh, email, đối tượng, check-in, người nhận thay) ở bảng `runner_profiles`. Người nhận racekit thay do chính VĐV khai báo trước trên Không gian Runner (bảng `runner_proxies`); quầy chỉ phát nhận thay cho đúng người đã khai báo (`proxy: true`), rồi ghi vào `proxy_name`/`proxy_phone` của `runner_profiles`. VĐV đăng nhập bằng CCCD hoặc SĐT + ngày sinh; đổi `SECRET_KEY` thì phải import lại để CCCD khớp.
+- Gửi email từ trang quản trị chạy nền bằng một luồng trong tiến trình web (`mailer.start_job`), mỗi lúc một đợt, trạng thái trong RAM (khởi động lại server là mất trạng thái; email đã gửi vẫn có `email_sent_at` nên gửi tiếp không bị trùng).
 - Đơn miễn trừ trách nhiệm (`PUT .../terms`) và cấu hình SMTP (`/api/admin/smtp`) chỉ vai trò Quản trị viên (`Depends(need_system_admin)`), không cấp qua ma trận quyền. Cấu hình SMTP lưu ở bảng `app_settings` (ưu tiên hơn `.env`), mật khẩu mã hoá bằng `security.seal` với `SECRET_KEY`.
 - Tài khoản admin chưa có dòng trong `admin_user_roles` (tạo bằng `add-admin`) là Quản trị viên. Luôn phải còn ít nhất một tài khoản hoạt động có quyền `admins`.
 - File tĩnh bị Cloudflare cache 4 giờ: sửa CSS/JS thì tăng `?v=` trong thẻ `<link>`/`<script>` của trang HTML.

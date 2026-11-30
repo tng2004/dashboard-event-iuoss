@@ -97,10 +97,10 @@ function tick() {
 
 /* ---------- cự ly ---------- */
 const COURSES = {
-  3: { close: "07:55", map: "/static/hcmiu/img/map-3km.jpg",
+  3: { close: "07:55", map: "/static/hcmiu/img/map-3km.jpg?v=2",
     alt: "Bản đồ đường chạy 3 km quanh hồ đá, xuất phát và về đích tại Trường Đại học Quốc tế",
     desc: "Một vòng quanh hồ đá theo đường Nguyễn Du, Thomas Edison và Marie Curie, xuất phát và về đích tại cổng trường." },
-  6: { close: "08:35", map: "/static/hcmiu/img/map-6km.jpg",
+  6: { close: "08:25", map: "/static/hcmiu/img/map-6km.jpg?v=2",
     alt: "Bản đồ đường chạy 6 km, chạy 2 vòng quanh hồ đá",
     desc: "Hai vòng của đường 3 km. Hết vòng 1, tiếp tục chạy vòng 2 trước khi rẽ phải về đích." },
 };

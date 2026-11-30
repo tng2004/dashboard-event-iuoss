@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db as database  # noqa: E402
 from app import vision  # noqa: E402
-from app.db import AdminLog, Event, Face, Photo  # noqa: E402
+from app.db import AdminLog, Event, Face, Photo, RunnerProfile  # noqa: E402
 from app.indexer import index_event  # noqa: E402
 from app.limits import Busy, Gate, RateLimiter, SessionStore  # noqa: E402
 from app.main import app  # noqa: E402
@@ -473,8 +473,12 @@ def test_runner_emails(client, monkeypatch, tmp_path):
     stats = mailer.send("mail", delay=0, progress=lambda _: None)
     assert stats == {"sent": 2, "failed": []}
     assert sent[0]["To"] == "g@example.com" and "11" in sent[0]["Subject"]
-    body = sent[0].get_content()
+    body = sent[0].get_body(("plain",)).get_content()
     assert "Võ G" in body and "GIA" in body and "https://run.example.com/runner?e=mail" in body
+    # bản HTML: thẻ pass (tên, BIB, cự ly) + nút Không gian Runner, nội dung được escape
+    page = sent[0].get_body(("html",)).get_content()
+    assert "Runner pass" in page and "Võ G" in page and "https://run.example.com/runner?e=mail" in page
+    assert "<script" not in page
     assert mailer.send("mail", delay=0)["sent"] == 0  # đã gửi rồi thì không gửi lại
     assert mailer.send("mail", resend=True, bibs=["12"], delay=0, progress=lambda _: None)["sent"] == 1
 
@@ -485,6 +489,28 @@ def test_runner_emails(client, monkeypatch, tmp_path):
     bad.write_text("Không có tiêu đề", "utf-8")
     with pytest.raises(RunnerDataError, match="Tiêu đề"):
         mailer.load_template(bad)
+
+    # sơ đồ và giờ đóng đường theo đúng cự ly
+    html_3 = sent[0].get_body(("html",)).get_content()
+    assert "map-3km.jpg" in html_3 and "07:55" in html_3
+    html_6 = sent[-1].get_body(("html",)).get_content()
+    assert "map-6km.jpg" in html_6 and "08:25" in html_6
+
+    # gửi nền từ trang quản trị: chỉ gửi cho người chưa nhận, xong thì cập nhật trạng thái
+    import time as _time
+    with database.SessionLocal.begin() as db:
+        db.query(RunnerProfile).update({RunnerProfile.email_sent_at: None})
+    sent.clear()
+    assert mailer.email_counts("mail") == {"with_email": 2, "sent": 0, "unsent": 2}
+    finished = []
+    mailer.start_job("mail", "boss", delay=0, on_done=finished.append)
+    for _ in range(100):
+        if finished:
+            break
+        _time.sleep(0.05)
+    assert finished and finished[0]["sent"] == 2 and finished[0]["error"] == ""
+    assert mailer.email_counts("mail")["unsent"] == 0
+    assert len(sent) == 2
 
 
 def test_landing_page(client, monkeypatch):

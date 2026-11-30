@@ -232,7 +232,7 @@ a{color:var(--lime)}a:hover{color:var(--lime-2)}
 .note{display:block;margin-top:8px;font-size:13px;color:#ffb3d4}
 
 /* cự ly */
-.km-wrap{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr);gap:18px;align-items:stretch}
+.km-wrap{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr);gap:18px;align-items:start}
 .km-side{padding:26px;display:flex;flex-direction:column;gap:18px}
 .big-km{font:300 clamp(72px,9vw,112px)/.9 var(--serif);font-variation-settings:"opsz" 144;letter-spacing:-.04em;color:var(--lime)}
 .big-km small{font:italic 300 .32em var(--serif);color:var(--soft);letter-spacing:0}
@@ -248,7 +248,7 @@ a{color:var(--lime)}a:hover{color:var(--lime-2)}
 /* bản đồ không khung: ảnh rõ nét, bo góc, bóng mềm; chạm để mở lớn */
 .map{position:relative}
 .map a{display:block;height:100%}
-.map img{display:block;width:100%;height:100%;object-fit:cover;border-radius:22px;box-shadow:0 30px 70px rgba(5,4,30,.5)}
+.map img{display:block;width:100%;height:auto;object-fit:contain;border-radius:22px;box-shadow:0 30px 70px rgba(5,4,30,.5)}
 .map img.swap{animation:fadein .7s ease both}
 @keyframes fadein{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
 
@@ -353,8 +353,7 @@ dialog::backdrop{background:rgba(6,5,24,.82);backdrop-filter:blur(6px);-webkit-b
   .hero{padding-top:48px}
   .cover{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .cue{bottom:calc(78px + env(safe-area-inset-bottom))}
-  .map{margin:0 -16px}
-  .map img{border-radius:0;box-shadow:none}
+  .map img{border-radius:14px}
   .kit-img{margin:0 -16px}
   .marq{margin-top:36px}
   .track span{font-size:18px}
