@@ -9,6 +9,7 @@ let session = "";
 let current = null;   // VĐV đang hiển thị
 let mode = "pickup";  // quầy đang làm: "pickup" nhận đồ hoặc "checkin" check-in chạy
 let busy = false;
+const options = { scanner: false, autoCheckin: false, beep: true };
 
 /* Camera điện thoại mở mã QR trong tab mới, nên lưu phiên ở localStorage để dùng chung các tab. */
 function stored(key) {
@@ -169,13 +170,166 @@ $("login").onsubmit = (e) => {
   });
 };
 
+/* Nhiều VĐV khớp (thường khi tìm theo tên): liệt kê để chọn đúng người. */
+function showMatches(results) {
+  const list = $("matches");
+  list.replaceChildren();
+  list.hidden = results.length === 0;
+  for (const r of results) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const name = document.createElement("strong");
+    name.textContent = `${r.bib} · ${r.full_name}`;
+    const meta = document.createElement("span");
+    meta.textContent = [r.bib_name, r.distance, r.received ? "đã nhận đồ" : "chưa nhận đồ"].filter(Boolean).join(" · ");
+    button.append(name, meta);
+    button.onclick = () => run(async () => {
+      showMatches([]);
+      render(await api(`${base}/runner?t=${encodeURIComponent(r.token)}`));
+    });
+    item.append(button);
+    list.append(item);
+  }
+  if (results.length > 1) status(`Có ${results.length} VĐV khớp, chọn đúng người.`);
+}
+
+/* Nội dung quét được là đường dẫn .../staff?e=...&t=<mã>; cũng nhận mã trần "<số>.<chữ ký>". */
+function tokenFrom(text) {
+  const value = text.trim();
+  if (/^\d+\.[\w-]{16,}$/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    if (url.pathname.replace(/\/$/, "") === "/staff") return url.searchParams.get("t") || "";
+  } catch { /* không phải đường dẫn */ }
+  return "";
+}
+
+/* Âm báo ngắn: cao khi được, trầm khi lỗi. */
+let audio = null;
+function beep(ok) {
+  if (!options.beep) return;
+  try {
+    audio = audio || new AudioContext();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = ok ? 1320 : 220;
+    gain.gain.value = 0.15;
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + (ok ? 0.12 : 0.35));
+  } catch { /* trình duyệt chặn âm thanh */ }
+}
+
+async function lookup(text) {
+  const token = tokenFrom(text);
+  if (token) {
+    showMatches([]);
+    const runner = await api(`${base}/runner?t=${encodeURIComponent(token)}`);
+    render(runner);
+    if (mode === "checkin" && runner.checked_in_at) {
+      beep(false);
+      status(`BIB ${runner.bib} đã check-in lúc ${when(runner.checked_in_at)}.`, true);
+      return;
+    }
+    beep(true);
+    if (options.autoCheckin && mode === "checkin") await act("checkin", {}, `Đã check-in BIB ${runner.bib}.`);
+    return;
+  }
+  const { results } = await api(`${base}/search?q=${encodeURIComponent(text.trim().slice(0, 100))}`);
+  if (results.length === 1) {
+    showMatches([]);
+    render(await api(`${base}/runner?t=${encodeURIComponent(results[0].token)}`));
+  } else {
+    $("result").hidden = true;
+    showMatches(results);
+  }
+}
+
+async function scan(text) {
+  try { await lookup(text); } catch (error) { beep(false); throw error; }
+}
+
 $("find").onsubmit = (e) => {
   e.preventDefault();
-  run(async () => {
-    render(await api(`${base}/runner?bib=${encodeURIComponent($("find-bib").value.trim())}`));
-    $("find-bib").value = "";
-  });
+  const text = $("find-bib").value;
+  $("find-bib").value = "";
+  run(() => scan(text)).finally(keepFocus);
 };
+
+/* ---------- Máy quét cầm tay: giữ con trỏ ở ô tìm, trừ khi đang nhập ô khác (vd. người nhận thay) ---------- */
+function keepFocus() {
+  if (!options.scanner || $("desk").hidden || !$("cam").hidden) return;
+  const active = document.activeElement;
+  if (active && active.id !== "find-bib" && active.matches("input:not([type=checkbox]), textarea, select")) return;
+  $("find-bib").focus({ preventScroll: true });
+}
+document.addEventListener("click", () => setTimeout(keepFocus, 0));
+$("find-bib").addEventListener("blur", () => setTimeout(keepFocus, 150));
+
+function loadOptions() {
+  try { Object.assign(options, JSON.parse(localStorage.getItem("staff-options") || "{}")); } catch { /* bỏ qua */ }
+  $("opt-scanner").checked = options.scanner;
+  $("opt-auto-checkin").checked = options.autoCheckin;
+  $("opt-beep").checked = options.beep;
+}
+function saveOptions() {
+  options.scanner = $("opt-scanner").checked;
+  options.autoCheckin = $("opt-auto-checkin").checked;
+  options.beep = $("opt-beep").checked;
+  try { localStorage.setItem("staff-options", JSON.stringify(options)); } catch { /* chế độ riêng tư */ }
+  keepFocus();
+}
+for (const id of ["opt-scanner", "opt-auto-checkin", "opt-beep"]) $(id).onchange = saveOptions;
+
+/* ---------- Quét bằng camera ngay trong trang (trình duyệt có BarcodeDetector, vd. Chrome Android) ---------- */
+let camStream = null;
+let camTimer = 0;
+const canDetect = "BarcodeDetector" in window && Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+$("cam-open").hidden = !canDetect;
+$("cam-note").textContent = canDetect
+  ? "Nút \"Quét camera\" quét mã QR ngay trong trang này, không cần mở tab mới."
+  : "Trình duyệt này không quét được trong trang: dùng ứng dụng Camera của điện thoại quét mã QR, trang quầy sẽ tự mở đúng VĐV.";
+
+function stopCamera() {
+  clearTimeout(camTimer);
+  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  camStream = null;
+  $("cam-video").srcObject = null;
+  $("cam").hidden = true;
+  keepFocus();
+}
+
+async function startCamera() {
+  const detector = new BarcodeDetector({ formats: ["qr_code"] });
+  camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+  const video = $("cam-video");
+  video.srcObject = camStream;
+  $("cam").hidden = false;
+  await video.play();
+  const tick = async () => {
+    if (!camStream) return;
+    try {
+      const [code] = await detector.detect(video);
+      if (code && tokenFrom(code.rawValue)) {
+        stopCamera();
+        run(() => scan(code.rawValue));
+        return;
+      }
+    } catch { /* khung hình chưa sẵn sàng */ }
+    camTimer = setTimeout(tick, 250);
+  };
+  tick();
+}
+$("cam-open").onclick = () => run(async () => {
+  try { await startCamera(); } catch (error) {
+    stopCamera();
+    throw new Error(error.name === "NotAllowedError"
+      ? "Chưa cho phép dùng camera. Bật quyền camera cho trang này rồi thử lại." : "Không mở được camera.");
+  }
+});
+$("cam-close").onclick = stopCamera;
+loadOptions();
 
 /* Thao tác ghi; 409 (máy khác vừa làm) thì tải lại thông tin VĐV để thấy trạng thái mới. */
 async function act(path, body, message) {

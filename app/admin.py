@@ -389,6 +389,10 @@ def _runner_query(event: Event, conf: EventSettings | None, q: str, status: str)
                  Runner.bib_name.like(like)]
         if len(digits) >= 4:
             conds.append(Runner.phone.like(f"%{digits}%"))
+        id_number = runners.normalize_id_number(q)
+        if id_number and settings.secret_key:   # CCCD chỉ lưu dạng HMAC nên phải khớp đủ số
+            conds.append(Runner.id.in_(select(RunnerProfile.runner_id).where(
+                RunnerProfile.event_id == event.id, RunnerProfile.id_hash == runners.id_hash(id_number))))
         stmt = stmt.where(or_(*conds))
     has_terms = bool(conf and conf.terms)
     filters = {

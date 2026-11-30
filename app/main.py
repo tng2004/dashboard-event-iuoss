@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPExcepti
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
@@ -551,6 +551,36 @@ def staff_json(event: Event, runner: Runner):
 @api.get("/events/{slug}/staff/runner")
 def staff_runner(t: str = "", bib: str = "", event: Event = Depends(get_staff)):
     return staff_json(event, staff_find(event, t[:64], bib[:32]))
+
+
+@api.get("/events/{slug}/staff/search")
+def staff_search(q: str = "", event: Event = Depends(get_staff)):
+    """Tìm VĐV tại quầy theo số BIB, số CCCD/hộ chiếu hoặc tên (họ tên hay tên in trên BIB)."""
+    q = " ".join(q[:100].split())
+    if not q:
+        raise HTTPException(400, "Nhập số BIB, số CCCD hoặc tên VĐV.")
+    found: dict[int, Runner] = {}
+    with database.SessionLocal() as db:
+        base = select(Runner).where(Runner.event_id == event.id)
+        number = vision.normalize_bib(q)
+        if number:
+            for r in db.scalars(base.where(Runner.bib == number)):
+                found[r.id] = r
+        id_number = runners.normalize_id_number(q)
+        if id_number and settings.secret_key:
+            for r in runners.find_for_login(db, event.id, id_number=id_number):
+                found[r.id] = r
+        if len(q) >= 2 and re.search(r"[^\W\d_]", q):
+            like = f"%{q}%"
+            for r in db.scalars(base.where(or_(Runner.full_name.like(like), Runner.bib_name.like(like)))
+                                .order_by(Runner.bib).limit(30)):
+                found[r.id] = r
+    if not found:
+        raise HTTPException(404, "Không tìm thấy VĐV với số BIB, số CCCD hay tên này.")
+    rows = list(found.values())[:30]
+    return {"results": [{"bib": r.bib, "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
+                         "received": bool(r.shirt_received_at), "token": runners.pickup_token(event.id, r.id)}
+                        for r in rows]}
 
 
 @api.get("/events/{slug}/staff/stats")

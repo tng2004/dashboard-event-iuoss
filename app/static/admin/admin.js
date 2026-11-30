@@ -356,11 +356,31 @@ $("pk-form").onsubmit = (e) => {
     const q = $("pk-bib").value.trim();
     const data = await api(evPath(`/runners?q=${enc(q)}`));
     const exact = data.results.find((r) => r.bib.toUpperCase() === q.toUpperCase().replace(/\s/g, ""));
-    if (!exact) throw new Error("Không có VĐV với số BIB này.");
-    renderPickup(exact);
+    const one = exact || (data.results.length === 1 ? data.results[0] : null);
+    pickupMatches(one ? [] : data.results, data.total);
+    if (one) renderPickup(one);
+    else if (!data.results.length) throw new Error("Không tìm thấy VĐV với số BIB, số CCCD hay tên này.");
+    else $("pk-result").hidden = true;
     $("pk-bib").select();
   });
 };
+
+/* Tìm theo tên có thể ra nhiều người: liệt kê để chọn. */
+function pickupMatches(results, total = 0) {
+  const list = $("pk-matches");
+  list.replaceChildren();
+  list.hidden = results.length === 0;
+  for (const r of results) {
+    const button = el("button", { type: "button" });
+    button.append(el("strong", {}, `${r.bib} · ${r.full_name}`),
+      el("span", {}, [r.bib_name, r.distance, r.shirt_received_at ? "đã nhận áo" : "chưa nhận áo"].filter(Boolean).join(" · ")));
+    button.onclick = () => { pickupMatches([]); renderPickup(r); };
+    const item = el("li");
+    item.append(button);
+    list.append(item);
+  }
+  if (total > results.length && results.length) list.append(el("li", { class: "muted small" }, `Còn ${total - results.length} VĐV khác, gõ cụ thể hơn.`));
+}
 
 async function setPickup(received, button) {
   await busy(button, async () => {

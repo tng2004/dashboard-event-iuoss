@@ -301,8 +301,8 @@ def test_runner_portal(client):
 
 def test_terms_qr_and_shirt_pickup(client):
     add_event("pickup", TMP, kind="run")
-    import_runners("pickup", ("Số BIB,Họ tên,SĐT,Size áo,Ngày sinh\n501,Lê C,0911111111,M,05/06/2001\n"
-                              "502,Phạm D,0922222222,S,\n").encode())
+    import_runners("pickup", ("Số BIB,Họ tên,SĐT,Size áo,Ngày sinh,Số CCCD\n501,Lê C,0911111111,M,05/06/2001,"
+                              "079201005555\n502,Phạm D,0922222222,S,,\n").encode())
     runner_url, staff_url = "/api/events/pickup/runner", "/api/events/pickup/staff"
     auth = {"X-Runner-Session": client.post(f"{runner_url}/login", json={"phone": "0911111111",
                                                                          "birth_date": "5/6/2001"}).json()["session"]}
@@ -348,6 +348,16 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.get(f"{staff_url}/runner", params={"t": fake}, headers=staff).status_code == 404
     other = client.get(f"{staff_url}/runner", params={"bib": "502"}, headers=staff).json()
     assert other["terms_accepted"] is False and other["token"] != token
+
+    # tìm tại quầy theo BIB, CCCD (khớp đủ số) hoặc tên
+    search = lambda q: client.get(f"{staff_url}/search", params={"q": q}, headers=staff)  # noqa: E731
+    assert [r["bib"] for r in search("502").json()["results"]] == ["502"]
+    by_id = search("079201005555").json()["results"]
+    assert [r["bib"] for r in by_id] == ["501"] and by_id[0]["token"] == token
+    assert [r["bib"] for r in search("phạm").json()["results"]] == ["502"]
+    assert search("079201009999").status_code == 404
+    assert search("").status_code == 400
+    assert client.get(f"{staff_url}/search", params={"q": "502"}).status_code == 401
 
     # nhận thay: cần đủ họ tên và SĐT người nhận
     half = client.post(f"{staff_url}/pickup", json={"token": token, "proxy_name": "Lê Mẹ"}, headers=staff)

@@ -7,8 +7,8 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=6">
-  <script src="/static/admin/admin.js?v=9" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=7">
+  <script src="/static/admin/admin.js?v=10" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -189,9 +189,10 @@
             <div class="card">
               <div class="card-head"><h3>Tìm vận động viên</h3></div>
               <form id="pk-form" class="row">
-                <input id="pk-bib" class="grow" placeholder="Số BIB" maxlength="16" autocomplete="off" required>
+                <input id="pk-bib" class="grow" placeholder="Số BIB, CCCD hoặc tên VĐV" maxlength="100" autocomplete="off" required>
                 <button class="btn primary"><svg class="ico sm"><use href="#i-search"/></svg>Tìm</button>
               </form>
+              <ul id="pk-matches" class="pk-matches" hidden></ul>
               <div class="pk-count">
                 <div><span>Đã phát</span><b id="pk-received">0</b></div>
                 <div><span>Tổng VĐV</span><b id="pk-total">0</b></div>
@@ -218,7 +219,7 @@
         <section data-page="runners" hidden>
           <div class="card">
             <form id="rn-filter" class="toolbar">
-              <label class="search"><svg class="ico sm"><use href="#i-search"/></svg><input id="rn-q" placeholder="Tìm theo BIB, họ tên, số điện thoại" maxlength="100"></label>
+              <label class="search"><svg class="ico sm"><use href="#i-search"/></svg><input id="rn-q" placeholder="Tìm theo BIB, họ tên, số điện thoại, CCCD" maxlength="100"></label>
               <select id="rn-status" aria-label="Lọc">
                 <option value="all">Tất cả</option>
                 <option value="not_received">Chưa nhận áo</option>
