@@ -225,3 +225,8 @@ dialog .row { justify-content: center; }
 .cam .hint { margin: 10px 0 0; }
 .setup summary { cursor: pointer; font-weight: 600; }
 .setup[open] summary { margin-bottom: 14px; }
+
+/* Đơn miễn trừ: khoá ô đồng ý tới khi cuộn hết nội dung */
+.terms-more { margin: -6px 0 14px; font-size: 13.5px; color: var(--lime); text-align: center; }
+.check.is-locked { opacity: .45; cursor: not-allowed; }
+.check.is-locked input { cursor: not-allowed; }

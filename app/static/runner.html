@@ -6,8 +6,8 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=3">
-  <script src="/static/runner.js?v=20261130d" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=6">
+  <script src="/static/runner.js?v=20261130e" defer></script>
 </head>
 <body>
   <header class="top">
@@ -66,9 +66,10 @@
       <div class="card" id="terms-card" hidden>
         <h2>Đơn miễn trừ trách nhiệm</h2>
         <div id="terms-todo">
-          <p class="hint">Bắt buộc trước khi nhận racekit và thi đấu. Vui lòng đọc kỹ toàn bộ nội dung, sau đó xác nhận.</p>
+          <p class="hint">Bắt buộc trước khi nhận racekit và thi đấu. Vui lòng đọc kỹ toàn bộ nội dung đến cuối, sau đó tick đồng ý và xác nhận.</p>
           <div class="terms-text" id="terms-text" tabindex="0"></div>
-          <label class="check"><input type="checkbox" id="terms-check">
+          <p class="terms-more" id="terms-more">Cuộn đọc hết nội dung đến cuối để mở ô xác nhận ↓</p>
+          <label class="check" id="terms-check-label"><input type="checkbox" id="terms-check" disabled>
             <span>Tôi đã đọc kỹ, hiểu và đồng ý với đơn miễn trừ trách nhiệm trên.</span></label>
           <button type="button" id="terms-accept" class="primary wide" disabled>Xác nhận</button>
         </div>

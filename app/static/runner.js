@@ -101,7 +101,24 @@ async function renderTerms(runner) {
   $("terms-at").textContent = terms.accepted_at ? `lúc ${when(terms.accepted_at)}.` : "";
   $("terms-check").checked = false;
   $("terms-accept").disabled = true;
+  readAll = false;
+  $("terms-text").scrollTop = 0;
+  requestAnimationFrame(checkRead);
 }
+
+/* Phải cuộn đọc hết đơn (tới cuối khung) mới tick được ô đồng ý. */
+let readAll = false;
+function checkRead() {
+  const box = $("terms-text");
+  if (!readAll && box.offsetParent !== null && box.scrollTop + box.clientHeight >= box.scrollHeight - 8) readAll = true;
+  $("terms-check").disabled = !readAll;
+  $("terms-check-label").classList.toggle("is-locked", !readAll);
+  $("terms-more").hidden = readAll;
+}
+$("terms-text").addEventListener("scroll", checkRead, { passive: true });
+window.addEventListener("resize", checkRead);
+// đơn ngắn không cần cuộn: mở khoá khi khung hiện ra trên màn hình
+if ("IntersectionObserver" in window) new IntersectionObserver(checkRead).observe($("terms-text"));
 
 /* Thẻ VĐV: mã QR dùng cho cả nhận racekit lẫn check-in, nên vẫn hiện sau khi đã nhận đồ. */
 async function renderQr(runner) {
@@ -231,7 +248,7 @@ function loginBy(phone) {
 $("by-id").onclick = () => loginBy(false);
 $("by-phone").onclick = () => loginBy(true);
 
-$("terms-check").onchange = () => { $("terms-accept").disabled = !$("terms-check").checked; };
+$("terms-check").onchange = () => { $("terms-accept").disabled = !(readAll && $("terms-check").checked); };
 $("terms-accept").onclick = () => run(async () => {
   const runner = await (await api(`${base}/terms/accept`, { method: "POST" })).json();
   await render(runner);
