@@ -47,6 +47,17 @@ def describe() -> list[dict]:
             for k, (name, text, group) in FEATURES.items()]
 
 
+# ---------- Ngày Raceday theo sự kiện: quầy tự chọn chế độ Check-in từ ngày này, trước đó là Nhận đồ ----------
+RACEDAY = {"hcmiu-run-2026": "2026-12-04"}
+
+
+def desk_mode(slug: str, today=None) -> str:
+    from datetime import date
+    day = RACEDAY.get(slug)
+    today = today or date.today()
+    return "checkin" if day and today >= date.fromisoformat(day) else "pickup"
+
+
 # ---------- Mở nhận racekit: VĐV thấy mã QR, nhân viên đăng nhập được trang quầy ----------
 PICKUP_KEY = "pickup.open"
 

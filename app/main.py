@@ -7,7 +7,7 @@ import re
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -688,7 +688,8 @@ def staff_stats(event: Event = Depends(get_staff)):
                                      .where(Runner.event_id == event.id)).one()
         checked_in = db.scalar(select(func.count(RunnerProfile.runner_id)).where(
             RunnerProfile.event_id == event.id, RunnerProfile.checked_in_at.is_not(None)))
-    return {"total": total, "received": received, "checked_in": checked_in}
+    return {"total": total, "received": received, "checked_in": checked_in, "default_mode": features.desk_mode(event.slug),
+            "today": date.today().isoformat()}
 
 
 @api.post("/events/{slug}/staff/pickup")

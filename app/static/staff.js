@@ -68,9 +68,17 @@ function show(part) {
   $("desk").hidden = part !== "desk";
 }
 
-function setMode(next) {
+/* Chế độ quầy: mặc định theo ngày (máy chủ báo: trước Raceday là Nhận đồ, từ Raceday là Check-in).
+   Nhân viên đổi tay thì giữ trong ngày hôm đó, sang ngày khác lại theo mặc định. */
+let today = "";
+let defaultMode = "pickup";
+function setMode(next, manual = false) {
   mode = next;
-  store("mode", mode);
+  if (manual) store("mode", `${mode}|${today}`);
+  const auto = mode === defaultMode && !manual;
+  $("mode-note").textContent = mode === "checkin"
+    ? `Check-in chạy ngày Raceday${auto ? " (tự chọn theo ngày)" : ""}.`
+    : `Phát BIB và Race Kit${auto ? " (tự chọn theo ngày)" : ""}.`;
   for (const [id, on] of [["mode-pickup", mode === "pickup"], ["mode-checkin", mode === "checkin"]]) {
     $(id).classList.toggle("active", on);
     $(id).setAttribute("aria-pressed", String(on));
@@ -136,6 +144,11 @@ function logout() {
 
 async function openDesk() {
   show("desk");
+  const s = await api(`${base}/stats`);
+  today = s.today;
+  defaultMode = s.default_mode;
+  const [saved, day] = stored("mode").split("|");
+  setMode(day === today && (saved === "pickup" || saved === "checkin") ? saved : defaultMode);
   $("who").textContent = stored("staff-user") ? `Đang đăng nhập: ${stored("staff-user")}` : "";
   await refreshStats();
   const token = params.get("t");
@@ -389,8 +402,8 @@ async function act(path, body, message) {
   }
 }
 
-$("mode-pickup").onclick = () => setMode("pickup");
-$("mode-checkin").onclick = () => setMode("checkin");
+$("mode-pickup").onclick = () => setMode("pickup", true);
+$("mode-checkin").onclick = () => setMode("checkin", true);
 
 $("give").onclick = () => run(async () => {
   const proxy = $("proxy-on").checked && Boolean(current.proxy_declared);
@@ -404,5 +417,5 @@ $("checkin-undo").onclick = () => run(() => act("checkin/undo", {}, "Đã huỷ 
 
 $("logout").onclick = () => { logout(); $("result").hidden = true; status(""); };
 
-setMode(stored("mode") === "checkin" ? "checkin" : "pickup");
+setMode("pickup");
 run(start);

@@ -366,7 +366,7 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.post(f"{staff_url}/scan", content=blank, headers=staff).json()["text"] == ""
     assert client.post(f"{staff_url}/scan", content=frame).status_code == 401
     assert client.post(f"{staff_url}/scan", content=b"not an image", headers=staff).status_code == 400
-    assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 0}
+    assert {k: v for k, v in client.get(f"{staff_url}/stats", headers=staff).json().items() if k in ("total", "received", "checked_in")} == {"total": 2, "received": 0, "checked_in": 0}
     found = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()
     assert (found["bib"], found["shirt_size"], found["terms_accepted"]) == ("501", "M", True)
     fake = token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB")
@@ -393,6 +393,15 @@ def test_terms_qr_and_shirt_pickup(client):
     assert search("079201009999").status_code == 404
     assert search("").status_code == 400
     assert client.get(f"{staff_url}/search", params={"q": "502"}).status_code == 401
+
+    # chế độ quầy mặc định theo ngày: trước Raceday là Nhận đồ, từ Raceday là Check-in
+    from datetime import date as _date
+
+    from app import features
+    assert client.get(f"{staff_url}/stats", headers=staff).json()["default_mode"] == "pickup"
+    assert features.desk_mode("hcmiu-run-2026", _date(2026, 12, 3)) == "pickup"
+    assert features.desk_mode("hcmiu-run-2026", _date(2026, 12, 4)) == "checkin"
+    assert features.desk_mode("hcmiu-run-2026", _date(2026, 12, 5)) == "checkin"
 
     # nhận thay: VĐV phải khai báo trước người nhận thay, quầy chỉ phát cho đúng người đó
     not_declared = client.post(f"{staff_url}/pickup", json={"token": token, "proxy": True}, headers=staff)
@@ -424,7 +433,7 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.post(f"{staff_url}/checkin", json={"token": token}).status_code == 401
     assert client.post(f"{staff_url}/checkin", json={"token": token}, headers=staff).json()["checked_in_at"]
     assert client.post(f"{staff_url}/checkin", json={"token": token}, headers=staff).status_code == 409
-    assert client.get(f"{staff_url}/stats", headers=staff).json() == {"total": 2, "received": 0, "checked_in": 1}
+    assert {k: v for k, v in client.get(f"{staff_url}/stats", headers=staff).json().items() if k in ("total", "received", "checked_in")} == {"total": 2, "received": 0, "checked_in": 1}
     assert client.get(f"{runner_url}/me", headers=auth).json()["checked_in_at"]
     assert client.post(f"{staff_url}/checkin/undo", json={"token": token},
                        headers=staff).json()["checked_in_at"] is None

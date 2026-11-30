@@ -243,3 +243,6 @@ dialog .row { justify-content: center; }
 .proxy-declared .proxy-who { margin: 0 0 10px; }
 .proxy-id { margin: 0 0 10px; font-size: 15px; }
 .proxy-id b { font-size: 22px; letter-spacing: .18em; color: var(--lime); font-variant-numeric: tabular-nums; }
+.mode-card .eyebrow { margin-bottom: 10px; }
+.mode-card .tabs { margin: 0; }
+.mode-card .hint { margin: 10px 0 0; font-size: 14px; }
