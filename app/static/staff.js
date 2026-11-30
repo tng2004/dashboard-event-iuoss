@@ -75,10 +75,6 @@ let defaultMode = "pickup";
 function setMode(next, manual = false) {
   mode = next;
   if (manual) store("mode", `${mode}|${today}`);
-  const auto = mode === defaultMode && !manual;
-  $("mode-note").textContent = mode === "checkin"
-    ? `Check-in chạy ngày Raceday${auto ? " (tự chọn theo ngày)" : ""}.`
-    : `Phát BIB và Race Kit${auto ? " (tự chọn theo ngày)" : ""}.`;
   for (const [id, on] of [["mode-pickup", mode === "pickup"], ["mode-checkin", mode === "checkin"]]) {
     $(id).classList.toggle("active", on);
     $(id).setAttribute("aria-pressed", String(on));
