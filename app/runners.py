@@ -79,6 +79,14 @@ def has_medal(category: str) -> bool:
     return "huy chương" in text and "không huy chương" not in text
 
 
+def medal_badge(distance: str, category: str) -> str:
+    """Chữ trên hình huy chương giữa mã QR: "3K"/"6K" theo cự ly; trống nếu không đăng ký huy chương."""
+    if not has_medal(category):
+        return ""
+    m = re.search(r"\d+", distance or "")
+    return f"{m.group(0)}K" if m else "HC"
+
+
 def qr_caption(bib: str, category: str) -> str:
     """Dòng chữ (ASCII) dưới ảnh mã QR để nhìn là biết có huy chương hay không."""
     return f"BIB {bib} - {'CO' if has_medal(category) else 'KHONG'} HUY CHUONG"

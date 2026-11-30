@@ -504,7 +504,9 @@ def runner_qr_png(request: Request, current=Depends(get_runner)):
     if not terms_accepted(runner, conf):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
     url = f"{staff_origin(request)}/staff?e={event.slug}&t={runners.pickup_token(event.id, runner.id)}"
-    png = vision.qr_png(url, caption=runners.qr_caption(runner.bib, load_profile(runner).category))
+    category = load_profile(runner).category
+    png = vision.qr_png(url, caption=runners.qr_caption(runner.bib, category),
+                        badge=runners.medal_badge(runner.distance, category))
     return Response(png, media_type="image/png", headers={
         "Content-Disposition": f'attachment; filename="QR-BIB-{runner.bib}.png"', "Cache-Control": "no-store"})
 
@@ -552,7 +554,8 @@ def runner_qr(request: Request, current=Depends(get_runner)):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
     token = runners.pickup_token(event.id, runner.id)
     url = f"{staff_origin(request)}/staff?e={event.slug}&t={token}"
-    return Response(vision.qr_svg(url), media_type="image/svg+xml")
+    badge = runners.medal_badge(runner.distance, load_profile(runner).category)
+    return Response(vision.qr_svg(url, badge=badge), media_type="image/svg+xml")
 
 
 @api.get("/events/{slug}/runner/photo")

@@ -200,20 +200,88 @@ def find_bibs(img: np.ndarray, pattern: str, min_score: float = 0.6):
     return sorted(found.items(), key=lambda kv: -kv[1])
 
 
-def qr_svg(text: str, module: int = 8, quiet: int = 4) -> str:
-    """Mã QR dạng SVG, dùng bộ mã hoá có sẵn của OpenCV (không cần thêm thư viện)."""
-    matrix = cv2.QRCodeEncoder.create().encode(text)  # 0 = ô đen, đã có sẵn lề 2 ô
+def _qr_matrix(text: str, badge: str = ""):
+    """Ma trận QR (0 = ô đen, đã có lề 2 ô). Có hình huy chương ở giữa thì dùng mức sửa lỗi cao nhất (H, ~30%)
+    để phần bị hình che vẫn đọc được."""
+    if not badge:
+        return cv2.QRCodeEncoder.create().encode(text)
+    params = cv2.QRCodeEncoder_Params()
+    params.correction_level = cv2.QRCodeEncoder_CORRECT_LEVEL_H
+    return cv2.QRCodeEncoder.create(params).encode(text)
+
+
+# Hình huy chương giữa mã QR: chiếm ~22% bề rộng phần mã (~5% diện tích, mức H chịu được ~30%).
+BADGE_RATIO = 0.22
+GOLD, GOLD_DARK, RIBBON_A, RIBBON_B, BADGE_INK = "#f2c230", "#b8860b", "#1d1896", "#d6f56b", "#14106b"
+
+
+def _bgr(color: str) -> tuple[int, int, int]:
+    return int(color[5:7], 16), int(color[3:5], 16), int(color[1:3], 16)
+
+
+def qr_svg(text: str, module: int = 8, quiet: int = 4, badge: str = "") -> str:
+    """Mã QR dạng SVG, dùng bộ mã hoá có sẵn của OpenCV (không cần thêm thư viện).
+    badge: chữ ngắn trên hình huy chương giữa mã (vd. "6K"); trống là mã trơn."""
+    matrix = _qr_matrix(text, badge)
     size = (matrix.shape[0] + 2 * quiet) * module
     path = "".join(f"M{(x + quiet) * module},{(y + quiet) * module}h{module}v{module}h-{module}z"
                    for y, x in zip(*np.nonzero(matrix == 0)))
+    medal = ""
+    if badge:
+        c, b = size / 2, (matrix.shape[0] - 4) * module * BADGE_RATIO   # tâm, cạnh ô chứa huy chương
+        x0, y0, r = c - b / 2, c - b / 2, b * 0.3
+        cy = y0 + b * 0.62
+        medal = (f'<g shape-rendering="geometricPrecision">'
+                 f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{b:.1f}" height="{b:.1f}" rx="{b * .18:.1f}" fill="#fff"/>'
+                 f'<path d="M{c - b * .28:.1f},{y0 + b * .08:.1f}h{b * .2:.1f}l{b * .14:.1f},{b * .3:.1f}'
+                 f'l-{b * .12:.1f},{b * .1:.1f}z" fill="{RIBBON_A}"/>'
+                 f'<path d="M{c + b * .28:.1f},{y0 + b * .08:.1f}h-{b * .2:.1f}l-{b * .14:.1f},{b * .3:.1f}'
+                 f'l{b * .12:.1f},{b * .1:.1f}z" fill="{RIBBON_B}"/>'
+                 f'<circle cx="{c:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{GOLD}" stroke="{GOLD_DARK}" '
+                 f'stroke-width="{b * .045:.1f}"/>'
+                 f'<text x="{c:.1f}" y="{cy:.1f}" dy=".35em" text-anchor="middle" fill="{BADGE_INK}" '
+                 f'font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="{r * .82:.1f}">'
+                 f'{badge}</text></g>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" width="{size}" height="{size}" '
             f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/>'
-            f'<path fill="#000" d="{path}"/></svg>')
+            f'<path fill="#000" d="{path}"/>{medal}</svg>')
 
 
-def qr_png(text: str, size: int = 640, caption: str = "") -> bytes:
-    """Mã QR dạng PNG (đính kèm email, tải về). caption: dòng chữ ASCII ngắn dưới mã (vd. "BIB 3001")."""
-    matrix = cv2.QRCodeEncoder.create().encode(text)          # 0 = ô đen, đã có lề 2 ô
+def _draw_medal(img, badge: str, qr_width: int) -> None:
+    """Vẽ hình huy chương (dây đeo + mề đay vàng có chữ) vào giữa ảnh QR màu."""
+    h, w = img.shape[:2]
+    c = w // 2
+    b = int(qr_width * BADGE_RATIO)
+    x0 = y0 = c - b // 2
+    rad = int(b * .18)
+    white = (255, 255, 255)
+    cv2.rectangle(img, (x0 + rad, y0), (x0 + b - rad, y0 + b), white, -1)
+    cv2.rectangle(img, (x0, y0 + rad), (x0 + b, y0 + b - rad), white, -1)
+    for dx, dy in ((rad, rad), (b - rad, rad), (rad, b - rad), (b - rad, b - rad)):
+        cv2.circle(img, (x0 + dx, y0 + dy), rad, white, -1, cv2.LINE_AA)
+    top = y0 + int(b * .08)
+    left = np.array([[c - b * .28, top], [c - b * .08, top], [c + b * .06, top + b * .3], [c - b * .06, top + b * .4]],
+                    np.int32)
+    right = np.array([[c + b * .28, top], [c + b * .08, top], [c - b * .06, top + b * .3], [c + b * .06, top + b * .4]],
+                     np.int32)
+    cv2.fillPoly(img, [left], _bgr(RIBBON_A), cv2.LINE_AA)
+    cv2.fillPoly(img, [right], _bgr(RIBBON_B), cv2.LINE_AA)
+    cy, r = y0 + int(b * .62), int(b * .3)
+    cv2.circle(img, (c, cy), r, _bgr(GOLD), -1, cv2.LINE_AA)
+    cv2.circle(img, (c, cy), r, _bgr(GOLD_DARK), max(2, int(b * .045)), cv2.LINE_AA)
+    scale, thick = r / 22, max(2, int(r / 11))
+    (tw, th), _ = cv2.getTextSize(badge, cv2.FONT_HERSHEY_DUPLEX, scale, thick)
+    while tw > r * 1.4 and scale > .3:
+        scale *= .9
+        (tw, th), _ = cv2.getTextSize(badge, cv2.FONT_HERSHEY_DUPLEX, scale, thick)
+    cv2.putText(img, badge, (c - tw // 2, cy + th // 2), cv2.FONT_HERSHEY_DUPLEX, scale, _bgr(BADGE_INK), thick,
+                cv2.LINE_AA)
+
+
+def qr_png(text: str, size: int = 640, caption: str = "", badge: str = "") -> bytes:
+    """Mã QR dạng PNG (đính kèm email, tải về). caption: dòng chữ ASCII ngắn dưới mã (vd. "BIB 3001").
+    badge: chữ trên hình huy chương giữa mã (vd. "6K"), trống là mã trơn."""
+    matrix = _qr_matrix(text, badge)                          # 0 = ô đen, đã có lề 2 ô
     matrix = np.pad(matrix, 2, constant_values=255)           # thêm lề cho đủ 4 ô
     module = max(1, size // matrix.shape[0])
     img = cv2.resize(matrix, (matrix.shape[1] * module, matrix.shape[0] * module), interpolation=cv2.INTER_NEAREST)
@@ -230,6 +298,9 @@ def qr_png(text: str, size: int = 640, caption: str = "") -> bytes:
         cv2.putText(band, caption, ((width - w) // 2, h + int(h * 0.3)), cv2.FONT_HERSHEY_SIMPLEX, scale, 0, thick,
                     cv2.LINE_AA)
         img = np.vstack([img, band])
+    if badge:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        _draw_medal(img, badge, (matrix.shape[0] - 8) * module)   # bỏ lề 4 ô mỗi bên
     ok, data = cv2.imencode(".png", img)
     if not ok:
         raise RuntimeError("Không tạo được ảnh mã QR")

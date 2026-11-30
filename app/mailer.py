@@ -16,7 +16,7 @@ from sqlalchemy import select
 from . import db as database
 from .config import settings
 from .db import AppSetting, Event, Runner, RunnerProfile
-from .runners import qr_caption
+from .runners import medal_badge, qr_caption
 from .runners import RunnerDataError
 from .mailpass import build_html
 from .security import seal, unseal
@@ -294,7 +294,7 @@ def send_sample(to: str, subject: str, body: str) -> None:
         msg["Reply-To"] = conf["reply_to"]
     msg.set_content(text)
     from .vision import qr_png
-    attach_pass(msg, values, text, qr_png("MA QR MAU - HCMIU Run 2026", caption="BIB 3001 (MAU)"))
+    attach_pass(msg, values, text, qr_png("MA QR MAU - HCMIU Run 2026", caption="BIB 3001 (MAU)", badge="3K"))
     server = _connect(conf)
     try:
         server.send_message(msg)
@@ -336,7 +336,8 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
             if conf["reply_to"]:
                 msg["Reply-To"] = conf["reply_to"]
             msg.set_content(text)
-            qr = qr_png(staff_link(slug, runner.id, event.id), caption=qr_caption(runner.bib, profile.category)) if with_qr else None
+            qr = qr_png(staff_link(slug, runner.id, event.id), caption=qr_caption(runner.bib, profile.category),
+                        badge=medal_badge(runner.distance, profile.category)) if with_qr else None
             attach_pass(msg, values, text, qr)
             try:
                 try:
