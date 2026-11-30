@@ -55,7 +55,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/permissions.py` | Quyền admin, vai trò mặc định (`admin_roles`, `admin_user_roles`); endpoint dùng `Depends(need("quyền"))` |
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
 | `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
-| `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường, sơ đồ theo cự ly và lịch nhận Race Kit viết thẳng trong `COURSES`/`PICKUP`. Không có mã QR (QR chỉ có sau khi xác nhận miễn trừ) |
+| `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường, sơ đồ theo cự ly và lịch nhận Race Kit viết thẳng trong `COURSES`/`PICKUP`. Có mã QR nhận đồ (nhúng `cid:` + đính kèm PNG `QR-BIB-<bib>.png`), nên quầy (`require_terms`) chặn phát đồ / check-in khi VĐV chưa xác nhận đơn miễn trừ |
 | `manage.py` | CLI quản trị |
 
 ## Ràng buộc cần giữ

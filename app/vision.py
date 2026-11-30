@@ -211,6 +211,31 @@ def qr_svg(text: str, module: int = 8, quiet: int = 4) -> str:
             f'<path fill="#000" d="{path}"/></svg>')
 
 
+def qr_png(text: str, size: int = 640, caption: str = "") -> bytes:
+    """Mã QR dạng PNG (đính kèm email, tải về). caption: dòng chữ ASCII ngắn dưới mã (vd. "BIB 3001")."""
+    matrix = cv2.QRCodeEncoder.create().encode(text)          # 0 = ô đen, đã có lề 2 ô
+    matrix = np.pad(matrix, 2, constant_values=255)           # thêm lề cho đủ 4 ô
+    module = max(1, size // matrix.shape[0])
+    img = cv2.resize(matrix, (matrix.shape[1] * module, matrix.shape[0] * module), interpolation=cv2.INTER_NEAREST)
+    if caption:
+        width = img.shape[1]
+        scale = width / 420
+        thick = max(1, round(scale * 2))
+        (w, h), base = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        while w > width * 0.8 and scale > 0.3:   # chữ phải nằm gọn trong bề rộng mã
+            scale *= 0.9
+            thick = max(1, round(scale * 2))
+            (w, h), base = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+        band = np.full((h + base + int(h * 1.2), width), 255, np.uint8)
+        cv2.putText(band, caption, ((width - w) // 2, h + int(h * 0.3)), cv2.FONT_HERSHEY_SIMPLEX, scale, 0, thick,
+                    cv2.LINE_AA)
+        img = np.vstack([img, band])
+    ok, data = cv2.imencode(".png", img)
+    if not ok:
+        raise RuntimeError("Không tạo được ảnh mã QR")
+    return data.tobytes()
+
+
 def read_qr(data: bytes) -> str:
     """Đọc mã QR trong một khung hình camera (trang quầy trên iPhone/máy tính không có BarcodeDetector).
     Khung hình nhỏ (~720 px) nên chỉ mất vài chục ms; không lưu ảnh."""

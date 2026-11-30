@@ -323,3 +323,16 @@ $("proxy-remove").onclick = () => run(async () => {
   await render(await (await api(`${base}/proxy`, { method: "DELETE" })).json());
   status("Đã huỷ uỷ quyền.");
 });
+
+/* Tải mã QR dạng PNG (cần header phiên nên tải bằng fetch rồi lưu file). */
+$("qr-download").onclick = () => run(async () => {
+  const blob = await (await api(`${base}/qr.png`)).blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `QR-BIB-${(me && me.bib) || "VDV"}.png`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});

@@ -254,6 +254,29 @@ def send_test(to: str, conf: dict | None = None) -> None:
             pass
 
 
+def staff_link(slug: str, runner_id: int, event_id: int) -> str:
+    """Nội dung mã QR: đường dẫn trang quầy (giống mã QR trên Không gian Runner)."""
+    from .runners import pickup_token
+    if settings.admin_host:
+        origin = f"https://{settings.admin_host}"
+    elif settings.public_url:
+        origin = settings.public_url.rstrip("/")
+    else:
+        raise RunnerDataError("Chưa đặt ADMIN_HOST hoặc PUBLIC_URL để tạo mã QR.")
+    return f"{origin}/staff?e={quote(slug)}&t={pickup_token(event_id, runner_id)}"
+
+
+def attach_pass(msg: EmailMessage, values: dict, text: str, qr: bytes | None) -> None:
+    """Thêm bản HTML thẻ pass; có QR thì nhúng vào thẻ (cid) và đính kèm PNG để tải về."""
+    from .vision import normalize_bib
+    cid = make_msgid(domain="hcmiu-run")[1:-1] if qr else ""
+    msg.add_alternative(build_html(values, text, cid), subtype="html")
+    if qr:
+        msg.get_payload()[1].add_related(qr, "image", "png", cid=f"<{cid}>", filename="ma-qr.png")
+        bib = normalize_bib(str(values.get("bib") or "")) or "VDV"
+        msg.add_attachment(qr, maintype="image", subtype="png", filename=f"QR-BIB-{bib}.png")
+
+
 def send_sample(to: str, subject: str, body: str) -> None:
     """Gửi thử mẫu email (điền dữ liệu mẫu) tới một địa chỉ."""
     values = sample_fields()
@@ -266,7 +289,8 @@ def send_sample(to: str, subject: str, body: str) -> None:
     if conf["reply_to"]:
         msg["Reply-To"] = conf["reply_to"]
     msg.set_content(text)
-    msg.add_alternative(build_html(values, text), subtype="html")
+    from .vision import qr_png
+    attach_pass(msg, values, text, qr_png("MA QR MAU - HCMIU Run 2026", caption="BIB 3001 (MAU)"))
     server = _connect(conf)
     try:
         server.send_message(msg)
@@ -278,7 +302,7 @@ def send_sample(to: str, subject: str, body: str) -> None:
 
 
 def send(slug: str, template: Path | None = None, resend: bool = False, bibs: list[str] | None = None,
-         limit: int = 0, delay: float = 1.0, progress=print, stop=None) -> dict:
+         limit: int = 0, delay: float = 1.0, progress=print, stop=None, with_qr: bool = True) -> dict:
     """Gửi từng email, ghi email_sent_at ngay sau mỗi lần gửi được (dừng giữa chừng thì chạy lại là gửi tiếp)."""
     subject, body = load_template(template)
     link = portal_link(slug)
@@ -288,6 +312,11 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
         return stats
     for runner, profile in rows[:1]:   # kiểm tra mẫu trước khi kết nối
         render(subject, body, fields(event, runner, profile, link))
+    from .vision import qr_png
+    if with_qr:
+        if not settings.secret_key:
+            raise RunnerDataError("Chưa có SECRET_KEY để tạo mã QR. Chạy: python manage.py ensure-secret")
+        staff_link(slug, rows[0][0].id, event.id)   # báo lỗi cấu hình trước khi kết nối
     conf = smtp_config()
     sender = formataddr((conf["from_name"] or event.name, conf["from"]))
     server = _connect(conf)
@@ -303,7 +332,8 @@ def send(slug: str, template: Path | None = None, resend: bool = False, bibs: li
             if conf["reply_to"]:
                 msg["Reply-To"] = conf["reply_to"]
             msg.set_content(text)
-            msg.add_alternative(build_html(values, text), subtype="html")
+            qr = qr_png(staff_link(slug, runner.id, event.id), caption=f"BIB {runner.bib}") if with_qr else None
+            attach_pass(msg, values, text, qr)
             try:
                 try:
                     server.send_message(msg)

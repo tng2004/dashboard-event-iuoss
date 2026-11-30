@@ -373,6 +373,13 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.get(f"{staff_url}/runner", params={"t": fake}, headers=staff).status_code == 404
     other = client.get(f"{staff_url}/runner", params={"bib": "502"}, headers=staff).json()
     assert other["terms_accepted"] is False and other["token"] != token
+    # QR có sẵn trong email nên quầy tự chặn VĐV chưa xác nhận đơn miễn trừ
+    for action in ("pickup", "checkin"):
+        blocked = client.post(f"{staff_url}/{action}", json={"token": other["token"]}, headers=staff)
+        assert blocked.status_code == 409 and "chưa xác nhận" in blocked.json()["detail"]
+    png = client.get(f"{runner_url}/qr.png", headers=auth)
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+    assert "QR-BIB-501.png" in png.headers["content-disposition"]
 
     # tìm tại quầy theo BIB, CCCD (khớp đủ số) hoặc tên
     search = lambda q: client.get(f"{staff_url}/search", params={"q": q}, headers=staff)  # noqa: E731
@@ -479,6 +486,12 @@ def test_runner_emails(client, monkeypatch, tmp_path):
     page = sent[0].get_body(("html",)).get_content()
     assert "Runner pass" in page and "Võ G" in page and "https://run.example.com/runner?e=mail" in page
     assert "<script" not in page
+    # mã QR: nhúng trong thẻ pass (cid) và đính kèm PNG để tải về; đọc lại ra đường dẫn trang quầy
+    assert "cid:" in page
+    files = {p.get_filename(): p.get_content() for p in sent[0].iter_attachments()}
+    assert set(files) == {"QR-BIB-11.png"}
+    qr_img = cv2.imdecode(np.frombuffer(files["QR-BIB-11.png"], np.uint8), cv2.IMREAD_COLOR)
+    assert cv2.QRCodeDetector().detectAndDecode(qr_img)[0].startswith("https://run.example.com/staff?e=mail&t=")
     assert mailer.send("mail", delay=0)["sent"] == 0  # đã gửi rồi thì không gửi lại
     assert mailer.send("mail", resend=True, bibs=["12"], delay=0, progress=lambda _: None)["sent"] == 1
 

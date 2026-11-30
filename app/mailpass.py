@@ -2,7 +2,8 @@
 
 HTML email phải dùng style inline và bảng (Gmail/Outlook bỏ <style> và CSS hiện đại). Ảnh (sơ đồ) lấy từ
 PUBLIC_URL để email nhẹ; tắt ảnh thì thẻ pass vẫn đọc được vì toàn bộ là chữ. Không có mã QR trong email:
-VĐV phải xác nhận đơn miễn trừ trên Không gian Runner rồi mới nhận mã QR.
+Mã QR nhận Race Kit/check-in nhúng trong thẻ pass (ảnh cid:) và đính kèm PNG để tải về; quầy vẫn chặn
+phát đồ, check-in khi VĐV chưa xác nhận đơn miễn trừ trên Không gian Runner.
 """
 import html
 import re
@@ -47,7 +48,7 @@ def _cell(label: str, value: str, big: bool = False) -> str:
             f'{label}</div><div style="font:700 {size}/1.25 {FONT};color:#ffffff">{value}</div></td>')
 
 
-def build_html(values: dict, text: str) -> str:
+def build_html(values: dict, text: str, qr_cid: str = "") -> str:
     """values: các trường của mẫu (ho_ten, bib, ten_bib, cu_ly, size_ao, doi_tuong, su_kien, link)."""
     course = course_of(values.get("cu_ly", ""))
     base = (settings.public_url or "").rstrip("/")
@@ -72,6 +73,7 @@ def build_html(values: dict, text: str) -> str:
     <div style="margin:14px 0 6px;font:700 28px/1.15 {FONT};color:#ffffff">{_esc(values.get("ho_ten"))}</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}{times}</table>
   </td></tr>
+{_qr_block(qr_cid, values)}
   <tr><td style="padding:6px 24px 22px">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:rgba(214,245,107,.12);border:1px solid rgba(214,245,107,.45);border-radius:14px">
       <tr><td style="padding:14px 16px;font:14px/1.6 {FONT};color:#ffffff">
@@ -85,7 +87,8 @@ def build_html(values: dict, text: str) -> str:
               f'<td style="background:{LIME};border-radius:999px"><a href="{link}" style="display:inline-block;'
               f'padding:14px 28px;font:700 15px/1 {FONT};color:{INK};text-decoration:none">Mở Không gian Runner →</a>'
               f'</td></tr></table><p style="margin:0 0 6px;text-align:center;font:13px/1.6 {FONT};color:{MUTED}">'
-              f'Xác nhận đơn miễn trừ trách nhiệm để nhận mã QR nhận Race Kit và check-in.</p>')
+              + ('Xác nhận đơn miễn trừ trách nhiệm trước khi đến nhận Race Kit: quầy chỉ phát đồ cho VĐV đã xác nhận.'
+                 if qr_cid else 'Xác nhận đơn miễn trừ trách nhiệm để nhận mã QR nhận Race Kit và check-in.') + '</p>')
     course_map = ""
     if course and base:
         src = html.escape(base + course["map"], quote=True)
@@ -112,3 +115,16 @@ def build_html(values: dict, text: str) -> str:
   </table>
 </td></tr></table>
 </body></html>'''
+
+
+def _qr_block(qr_cid: str, values: dict) -> str:
+    if not qr_cid:
+        return ""
+    return f'''
+  <tr><td align="center" style="padding:6px 24px 14px">
+    <table role="presentation" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px"><tr>
+      <td style="padding:14px"><img src="cid:{qr_cid}" width="220" alt="Mã QR nhận Race Kit và check-in – BIB {_esc(values.get("bib"))}"
+        style="display:block;width:220px;height:auto;border:0"></td></tr></table>
+    <div style="margin:10px 0 0;font:13px/1.6 {FONT};color:#e6e7ff">Đưa mã này cho nhân viên khi nhận Race Kit và check-in ngày Raceday.<br>
+      Mã QR cũng được <b style="color:{LIME}">đính kèm trong email</b> để tải về điện thoại.</div>
+  </td></tr>'''

@@ -493,6 +493,21 @@ def runner_accept_terms(current=Depends(get_runner)):
     return runner_json(event, saved)
 
 
+@api.get("/events/{slug}/runner/qr.png")
+def runner_qr_png(request: Request, current=Depends(get_runner)):
+    """Tải mã QR dạng ảnh PNG (lưu vào điện thoại, gửi cho người nhận thay)."""
+    event, runner = current
+    conf = load_settings(event)
+    if not features.pickup_ready(event.id, conf):
+        raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
+    if not terms_accepted(runner, conf):
+        raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
+    url = f"{staff_origin(request)}/staff?e={event.slug}&t={runners.pickup_token(event.id, runner.id)}"
+    png = vision.qr_png(url, caption=f"BIB {runner.bib}")
+    return Response(png, media_type="image/png", headers={
+        "Content-Disposition": f'attachment; filename="QR-BIB-{runner.bib}.png"', "Cache-Control": "no-store"})
+
+
 @api.put("/events/{slug}/runner/proxy")
 def runner_set_proxy(body: ProxyRequest, current=Depends(get_runner)):
     """VĐV khai báo (hoặc sửa) người nhận racekit thay mình."""
@@ -576,6 +591,13 @@ def staff_login(body: StaffLogin, request: Request, event: Event = Depends(get_e
     admin.log_action(account.username, "Đăng nhập quầy", f"{event.slug} {client_ip(request)}")
     session = request.app.state.staff_sessions.put({"event_id": event.id, "admin_id": account.id})
     return {"session": session, "username": account.username, "full_name": account.full_name}
+
+
+def require_terms(event: Event, runner: Runner) -> None:
+    """Mã QR có sẵn trong email nên quầy phải tự kiểm tra: chưa xác nhận đơn miễn trừ thì chưa phát đồ / check-in."""
+    if not terms_accepted(runner, load_settings(event)):
+        raise HTTPException(409, "VĐV chưa xác nhận đơn miễn trừ trách nhiệm. Mời VĐV mở Không gian Runner "
+                                 "trên điện thoại, đọc và xác nhận, rồi quét lại.")
 
 
 def staff_find(event: Event, token: str = "", bib: str = "") -> Runner:
@@ -669,6 +691,7 @@ def staff_stats(event: Event = Depends(get_staff)):
 def staff_pickup(body: HandoverRequest, request: Request, event: Event = Depends(get_staff)):
     """Đánh dấu đã nhận đồ. Một câu UPDATE có điều kiện để 2 máy quét cùng lúc không phát trùng."""
     runner = staff_find(event, token=body.token)
+    require_terms(event, runner)
     proxy_name = proxy_phone = ""
     if body.proxy:
         declared = load_proxy(runner)
@@ -708,6 +731,7 @@ def staff_undo(body: PickupRequest, request: Request, event: Event = Depends(get
 def staff_checkin(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
     """Check-in chạy ngày Raceday. Cũng là UPDATE có điều kiện như phát đồ."""
     runner = staff_find(event, token=body.token)
+    require_terms(event, runner)
     runners.ensure_profile(runner)
     with database.SessionLocal.begin() as db:
         done = db.execute(update(RunnerProfile).where(RunnerProfile.runner_id == runner.id,
