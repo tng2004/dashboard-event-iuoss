@@ -82,6 +82,10 @@ def import_runners(args):
     print(f"Thêm {stats['new']} VĐV, cập nhật {stats['updated']}.")
     if stats["not_in_file"]:
         print(f"{stats['not_in_file']} VĐV đã có trong hệ thống nhưng không có trong file (giữ nguyên).")
+    if stats["warnings"]:
+        print(f"{len(stats['warnings'])} cảnh báo (vẫn đã nhập):")
+        for line in stats["warnings"]:
+            print("  " + line)
 
 
 def assign_certs(args):

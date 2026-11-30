@@ -410,8 +410,8 @@ def runner_login(body: LoginRequest, request: Request, event: Event = Depends(ge
     if body.id_number.strip():
         id_number = runners.normalize_id_number(body.id_number)
         if not id_number:
-            raise HTTPException(400, "Số CCCD gồm 12 chữ số (CMND cũ 9 chữ số).")
-        phone, birth, wrong = "", None, "Số CCCD không có trong danh sách vận động viên."
+            raise HTTPException(400, "Số CCCD/CMND/hộ chiếu không hợp lệ.")
+        phone, birth, wrong = "", None, "Số giấy tờ không có trong danh sách vận động viên."
     else:
         id_number, phone = "", runners.normalize_phone(body.phone)
         birth = runners.parse_birth_date(body.birth_date)

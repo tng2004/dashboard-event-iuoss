@@ -62,11 +62,16 @@ def normalize_phone(text: str) -> str:
 
 
 def normalize_id_number(text: str) -> str:
-    """Số CCCD (12 số) hoặc CMND (9 số), chỉ giữ chữ số. Excel hay làm mất số 0 ở đầu nên bù lại."""
-    digits = re.sub(r"\D", "", text or "")
+    """Số giấy tờ để đăng nhập: CCCD 12 số, CMND 9 số (Excel hay làm mất số 0 ở đầu nên bù lại),
+    hoặc hộ chiếu / số giấy tờ khác 6-20 ký tự chữ và số. Trả "" nếu không dùng được."""
+    text = (text or "").strip()
+    if re.search(r"[A-Za-z]", text):   # hộ chiếu: giữ chữ hoa và số
+        value = re.sub(r"[^0-9A-Z]", "", text.upper())
+        return value if 6 <= len(value) <= 20 else ""
+    digits = re.sub(r"\D", "", text)
     if len(digits) in (8, 11):
         digits = "0" + digits
-    return digits if len(digits) in (9, 12) else ""
+    return digits if 6 <= len(digits) <= 20 else ""
 
 
 def id_hash(digits: str) -> str:
@@ -127,8 +132,11 @@ def read_rows(raw: bytes) -> list[dict]:
             raise RunnerDataError(f"Dòng {line}: số BIB không hợp lệ '{get('bib')}'")
         if not row["full_name"]:
             raise RunnerDataError(f"Dòng {line}: thiếu họ tên")
+        row["warnings"] = []
         if not re.fullmatch(r"0\d{9,10}", row["phone"]):
-            raise RunnerDataError(f"Dòng {line}: số điện thoại không hợp lệ '{get('phone')}'")
+            # không dừng cả file vì một số sai; VĐV vẫn đăng nhập được bằng CCCD
+            row["warnings"].append(f"Dòng {line} (BIB {row['bib']}): số điện thoại '{get('phone')}' không hợp lệ, để trống")
+            row["phone"] = ""
         if row["bib"] in seen:
             raise RunnerDataError(f"Dòng {line}: BIB {row['bib']} trùng với dòng {seen[row['bib']]}")
         seen[row["bib"]] = line
@@ -136,7 +144,8 @@ def read_rows(raw: bytes) -> list[dict]:
         if "id_number" in index:
             number = normalize_id_number(get("id_number"))
             if get("id_number") and not number:
-                raise RunnerDataError(f"Dòng {line}: số CCCD không hợp lệ '{get('id_number')}' (cần 12 số, CMND 9 số)")
+                row["warnings"].append(f"Dòng {line} (BIB {row['bib']}): số giấy tờ '{get('id_number')}' không hợp lệ, "
+                                       "VĐV đăng nhập bằng SĐT + ngày sinh")
             profile["id_hash"] = id_hash(number) if number else None
         if "birth_date" in index:
             birth = parse_birth_date(get("birth_date"))
@@ -152,6 +161,9 @@ def read_rows(raw: bytes) -> list[dict]:
             profile["category"] = get("category")[:50]
         row["profile"] = profile
         rows.append(row)
+    bad_phones = sum(1 for r in rows if not r["phone"])
+    if rows and bad_phones > max(3, len(rows) // 5):
+        raise RunnerDataError(f"{bad_phones}/{len(rows)} dòng có số điện thoại không hợp lệ. Kiểm tra lại cột Số điện thoại.")
     return rows
 
 
@@ -165,13 +177,14 @@ def _event(db, slug: str) -> Event:
 def import_runners(slug: str, raw: bytes) -> dict:
     """Thêm VĐV mới, cập nhật VĐV đã có (theo BIB). Giữ nguyên ảnh, chứng nhận và trạng thái đã có."""
     rows = read_rows(raw)
-    stats = {"new": 0, "updated": 0, "not_in_file": 0}
+    stats = {"new": 0, "updated": 0, "not_in_file": 0, "warnings": []}
     with database.SessionLocal.begin() as db:
         event = _event(db, slug)
         existing = {r.bib: r for r in db.scalars(select(Runner).where(Runner.event_id == event.id))}
         profiles = {p.runner_id: p for p in db.scalars(select(RunnerProfile).where(RunnerProfile.event_id == event.id))}
         for row in rows:
             extra = row.pop("profile")
+            stats["warnings"].extend(row.pop("warnings"))
             if runner := existing.pop(row["bib"], None):
                 for field, value in row.items():
                     setattr(runner, field, value)

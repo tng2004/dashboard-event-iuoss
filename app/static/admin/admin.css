@@ -220,7 +220,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
 .drop:hover { border-color: var(--indigo); background: var(--indigo-soft); }
 .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .drop span { color: var(--text-2); font-weight: 500; word-break: break-all; }
-.result-box { padding: 12px 14px; border-radius: 12px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok); }
+.result-box { white-space: pre-line; padding: 12px 14px; border-radius: 12px; background: var(--ok-bg); border: 1px solid var(--ok-line); color: var(--ok); }
 .result-box.err { background: var(--err-bg); border-color: var(--err-line); color: var(--err); }
 .code { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--night); color: var(--lime-2); overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 .mono-line code { padding: 2px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line-2); word-break: break-all; }

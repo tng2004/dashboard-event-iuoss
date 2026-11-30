@@ -483,7 +483,8 @@ $("im-form").onsubmit = (e) => {
       const s = await api(evPath("/runners/import"), { method: "POST", body: form });
       box.className = "result-box";
       box.textContent = `Đã thêm ${n(s.new)} VĐV, cập nhật ${n(s.updated)}.` +
-        (s.not_in_file ? ` ${n(s.not_in_file)} VĐV có trong hệ thống nhưng không có trong file (giữ nguyên).` : "");
+        (s.not_in_file ? ` ${n(s.not_in_file)} VĐV có trong hệ thống nhưng không có trong file (giữ nguyên).` : "") +
+        (s.warnings && s.warnings.length ? `\n${s.warnings.length} cảnh báo (vẫn đã nhập):\n` + s.warnings.join("\n") : "");
       toast("Đã nhập danh sách VĐV.");
     } catch (error) {
       box.className = "result-box err";

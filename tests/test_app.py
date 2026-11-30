@@ -223,7 +223,7 @@ def test_runner_portal(client):
               "1234;Nguyễn Văn A;ANH A;21km;L;0901 234 567;079203001234;31/12/2000;A@Example.com;Sinh viên\n"
               "a0099;Trần Thị B;;5km;S;+84912345678;;1/2/1990;;Khách lẻ\n"
               "a0100;Trần Văn C;;5km;M;0912345678;;1/2/1990;;Khách lẻ\n").encode()
-    assert import_runners("marathon", csv_v1) == {"new": 3, "updated": 0, "not_in_file": 0}
+    assert import_runners("marathon", csv_v1) == {"new": 3, "updated": 0, "not_in_file": 0, "warnings": []}
     url = "/api/events/marathon/runner"
 
     def login(**body):
@@ -263,13 +263,18 @@ def test_runner_portal(client):
 
     # cập nhật danh sách: đổi size áo, giữ nguyên ảnh đã gửi
     csv_v2 = "Số BIB,Họ tên,Số điện thoại,Size áo\n1234,Nguyễn Văn A,0901234567,XL\n".encode()
-    assert import_runners("marathon", csv_v2) == {"new": 0, "updated": 1, "not_in_file": 2}
+    assert import_runners("marathon", csv_v2) == {"new": 0, "updated": 1, "not_in_file": 2, "warnings": []}
     me = client.get(f"{url}/me", headers=auth).json()
     assert me["shirt_size"] == "XL" and me["photo_at"]
     # file không có cột CCCD/ngày sinh thì giữ nguyên thông tin cũ
     assert login(id_number="079203001234").status_code == 200
-    with pytest.raises(RunnerDataError, match="CCCD"):
-        import_runners("marathon", "Số BIB,Họ tên,SĐT,CCCD\n1234,A,0901234567,12ab\n".encode())
+    # số giấy tờ / SĐT sai ở vài dòng: vẫn nhập, kèm cảnh báo; hộ chiếu đăng nhập được
+    warned = import_runners("marathon", "Số BIB,Họ tên,SĐT,CCCD\n1234,Nguyễn Văn A,0901234567,12ab\n"
+                                        "a0099,Trần Thị B,12345678,P1234567A\n".encode())
+    assert len(warned["warnings"]) == 2 and "12ab" in warned["warnings"][0] and "12345678" in warned["warnings"][1]
+    assert login(id_number="p1234567a").json()["runner"]["bib"] == "A0099"
+    with pytest.raises(RunnerDataError, match="số điện thoại"):
+        import_runners("marathon", "Số BIB,Họ tên,SĐT\n1,A,1\n2,B,2\n3,C,3\n4,D,4\n5,E,5\n".encode())
     with pytest.raises(RunnerDataError, match="ngày sinh"):
         import_runners("marathon", "Số BIB,Họ tên,SĐT,Ngày sinh\n1234,A,0901234567,30/02/2000\n".encode())
 
