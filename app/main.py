@@ -593,11 +593,15 @@ def staff_login(body: StaffLogin, request: Request, event: Event = Depends(get_e
     return {"session": session, "username": account.username, "full_name": account.full_name}
 
 
-def require_terms(event: Event, runner: Runner) -> None:
-    """Mã QR có sẵn trong email nên quầy phải tự kiểm tra: chưa xác nhận đơn miễn trừ thì chưa phát đồ / check-in."""
-    if not terms_accepted(runner, load_settings(event)):
-        raise HTTPException(409, "VĐV chưa xác nhận đơn miễn trừ trách nhiệm. Mời VĐV mở Không gian Runner "
-                                 "trên điện thoại, đọc và xác nhận, rồi quét lại.")
+def accept_terms_at_desk(event: Event, runner: Runner, username: str, how: str) -> None:
+    """Quy tắc ngầm: VĐV đến nhận Race Kit / check-in thì coi như đã xác nhận đơn miễn trừ trách nhiệm.
+    Chưa xác nhận trên Không gian Runner thì ghi nhận tại thời điểm này (không chặn, không hỏi), có ghi nhật ký."""
+    conf = load_settings(event)
+    if not conf.terms or terms_accepted(runner, conf):
+        return
+    with database.SessionLocal.begin() as db:
+        db.get(Runner, runner.id).terms_accepted_at = datetime.now()
+    admin.log_action(username, "Ghi nhận xác nhận miễn trừ", f"{event.slug} BIB {runner.bib} (khi {how} tại quầy)")
 
 
 def staff_find(event: Event, token: str = "", bib: str = "") -> Runner:
@@ -691,7 +695,6 @@ def staff_stats(event: Event = Depends(get_staff)):
 def staff_pickup(body: HandoverRequest, request: Request, event: Event = Depends(get_staff)):
     """Đánh dấu đã nhận đồ. Một câu UPDATE có điều kiện để 2 máy quét cùng lúc không phát trùng."""
     runner = staff_find(event, token=body.token)
-    require_terms(event, runner)
     proxy_name = proxy_phone = ""
     if body.proxy:
         declared = load_proxy(runner)
@@ -708,6 +711,8 @@ def staff_pickup(body: HandoverRequest, request: Request, event: Event = Depends
             profile.proxy_name, profile.proxy_phone = proxy_name, proxy_phone if proxy_name else ""
     if not done:
         raise HTTPException(409, f"VĐV này đã nhận đồ lúc {_time(runner.shirt_received_at).replace('T', ' ')}.")
+    accept_terms_at_desk(event, runner, request.state.staff_user, "nhận Race Kit")
+    runner = staff_find(event, token=body.token)
     admin.log_action(request.state.staff_user, "Phát đồ", f"{event.slug} BIB {runner.bib}" +
                      (f", nhận thay: {proxy_name} ({proxy_phone})" if proxy_name else ""))
     return staff_json(event, runner)
@@ -731,7 +736,6 @@ def staff_undo(body: PickupRequest, request: Request, event: Event = Depends(get
 def staff_checkin(body: PickupRequest, request: Request, event: Event = Depends(get_staff)):
     """Check-in chạy ngày Raceday. Cũng là UPDATE có điều kiện như phát đồ."""
     runner = staff_find(event, token=body.token)
-    require_terms(event, runner)
     runners.ensure_profile(runner)
     with database.SessionLocal.begin() as db:
         done = db.execute(update(RunnerProfile).where(RunnerProfile.runner_id == runner.id,
@@ -740,8 +744,9 @@ def staff_checkin(body: PickupRequest, request: Request, event: Event = Depends(
         at = db.get(RunnerProfile, runner.id).checked_in_at
     if not done:
         raise HTTPException(409, f"VĐV này đã check-in lúc {_time(at).replace('T', ' ')}.")
+    accept_terms_at_desk(event, runner, request.state.staff_user, "check-in")
     admin.log_action(request.state.staff_user, "Check-in", f"{event.slug} BIB {runner.bib}")
-    return staff_json(event, runner)
+    return staff_json(event, staff_find(event, token=body.token))
 
 
 @api.post("/events/{slug}/staff/checkin/undo")

@@ -95,8 +95,9 @@ function render(runner, scroll = true) {
   $("r-bib-name").textContent = runner.bib_name || "—";
   $("r-distance").textContent = runner.distance || "—";
   $("r-category").textContent = runner.category || "—";
-  $("r-terms").textContent = runner.terms_accepted ? "Đã xác nhận" : "CHƯA XÁC NHẬN";
-  $("r-terms").className = runner.terms_accepted ? "" : "warn";
+  // quy tắc ngầm: nhận đồ / check-in là máy chủ tự ghi nhận đã xác nhận, nên không cảnh báo đỏ
+  $("r-terms").textContent = runner.terms_accepted ? "Đã xác nhận" : "Chưa (tự ghi nhận khi nhận đồ / check-in)";
+  $("r-terms").className = "";
   $("r-received").textContent = received
     ? `Đã nhận lúc ${when(runner.shirt_received_at)}${runner.proxy_name ? ` · nhận thay: ${runner.proxy_name} (${runner.proxy_phone})` : ""}`
     : "Chưa nhận";

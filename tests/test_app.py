@@ -373,10 +373,13 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.get(f"{staff_url}/runner", params={"t": fake}, headers=staff).status_code == 404
     other = client.get(f"{staff_url}/runner", params={"bib": "502"}, headers=staff).json()
     assert other["terms_accepted"] is False and other["token"] != token
-    # QR có sẵn trong email nên quầy tự chặn VĐV chưa xác nhận đơn miễn trừ
-    for action in ("pickup", "checkin"):
-        blocked = client.post(f"{staff_url}/{action}", json={"token": other["token"]}, headers=staff)
-        assert blocked.status_code == 409 and "chưa xác nhận" in blocked.json()["detail"]
+    # quy tắc ngầm: VĐV chưa xác nhận mà đến nhận đồ thì được ghi nhận là đã xác nhận đơn miễn trừ
+    took = client.post(f"{staff_url}/pickup", json={"token": other["token"]}, headers=staff).json()
+    assert took["shirt_received_at"] and took["terms_accepted"] is True
+    with database.SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AdminLog).where(
+            AdminLog.action == "Ghi nhận xác nhận miễn trừ", AdminLog.detail.like("%BIB 502%"))) == 1
+    client.post(f"{staff_url}/undo", json={"token": other["token"]}, headers=staff)
     png = client.get(f"{runner_url}/qr.png", headers=auth)
     assert png.status_code == 200 and png.headers["content-type"] == "image/png"
     assert "QR-BIB-501.png" in png.headers["content-disposition"]

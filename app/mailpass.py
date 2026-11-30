@@ -3,7 +3,7 @@
 HTML email phải dùng style inline và bảng (Gmail/Outlook bỏ <style> và CSS hiện đại). Ảnh (sơ đồ) lấy từ
 PUBLIC_URL để email nhẹ; tắt ảnh thì thẻ pass vẫn đọc được vì toàn bộ là chữ. Không có mã QR trong email:
 Mã QR nhận Race Kit/check-in nhúng trong thẻ pass (ảnh cid:) và đính kèm PNG để tải về; quầy vẫn chặn
-phát đồ, check-in khi VĐV chưa xác nhận đơn miễn trừ trên Không gian Runner.
+nhận Race Kit / check-in thì coi như VĐV đã xác nhận đơn miễn trừ (main.accept_terms_at_desk).
 """
 import html
 import re
@@ -87,7 +87,8 @@ def build_html(values: dict, text: str, qr_cid: str = "") -> str:
               f'<td style="background:{LIME};border-radius:999px"><a href="{link}" style="display:inline-block;'
               f'padding:14px 28px;font:700 15px/1 {FONT};color:{INK};text-decoration:none">Mở Không gian Runner →</a>'
               f'</td></tr></table><p style="margin:0 0 6px;text-align:center;font:13px/1.6 {FONT};color:{MUTED}">'
-              + ('Xác nhận đơn miễn trừ trách nhiệm trước khi đến nhận Race Kit: quầy chỉ phát đồ cho VĐV đã xác nhận.'
+              + ('Vui lòng đọc đơn miễn trừ trách nhiệm trên Không gian Runner. Khi nhận Race Kit hoặc check-in, '
+                 'bạn được xem là đã đọc và đồng ý với đơn miễn trừ trách nhiệm.'
                  if qr_cid else 'Xác nhận đơn miễn trừ trách nhiệm để nhận mã QR nhận Race Kit và check-in.') + '</p>')
     course_map = ""
     if course and base:

@@ -530,6 +530,7 @@ def admin_pickup(bib: str, received: bool = True, proxy: bool = False, event: Ev
                  admin: AdminUser = Depends(get_admin)):
     """Đánh dấu hoặc huỷ đánh dấu đã nhận áo (khi nhân viên quên quét, hoặc bấm nhầm).
     proxy=True: phát cho người nhận thay mà VĐV đã khai báo trên Không gian Runner."""
+    implicit = False
     with database.SessionLocal.begin() as db:
         runner = _find_runner(db, event, bib)
         if received:
@@ -543,6 +544,11 @@ def admin_pickup(bib: str, received: bool = True, proxy: bool = False, event: Ev
             if declared:
                 profile = runners.get_profile(db, runner)
                 profile.proxy_name, profile.proxy_phone = declared.name, declared.phone
+            conf = db.get(EventSettings, event.id)
+            # quy tắc ngầm: nhận Race Kit là coi như đã xác nhận đơn miễn trừ
+            if conf and conf.terms and not (runner.terms_accepted_at and runner.terms_accepted_at >= conf.terms_updated_at):
+                runner.terms_accepted_at = datetime.now()
+                implicit = True
         else:
             runner.shirt_received_at = None
             if profile := db.get(RunnerProfile, runner.id):
@@ -551,6 +557,8 @@ def admin_pickup(bib: str, received: bool = True, proxy: bool = False, event: Ev
         db.refresh(runner)
         result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id),
                             db.get(RunnerProxy, runner.id))
+    if implicit:
+        log_action(admin.username, "Ghi nhận xác nhận miễn trừ", f"{event.slug} BIB {result['bib']} (khi nhận Race Kit)")
     log_action(admin.username, "Phát áo" if received else "Huỷ phát áo", f"{event.slug} BIB {result['bib']}" +
                (f", nhận thay: {result['proxy_name']} ({result['proxy_phone']})" if received and result["proxy_name"] else ""))
     return result
