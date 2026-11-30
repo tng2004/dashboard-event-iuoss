@@ -6,6 +6,27 @@ const MAX_SIDE = 2560;   // ảnh dùng cho chứng nhận nên giữ lớn hơn
 let slug = new URLSearchParams(location.search).get("e") || "";
 /* Sự kiện của trang chủ (/runner không có ?e=): đăng nhập ngay trên trang chủ, chưa đăng nhập thì chuyển về đó. */
 const fromLanding = !slug;
+
+/* Vừa đăng nhập ở trang chủ (lốc xoáy): trang Runner "nhả" ra từ tâm xoáy. */
+(() => {
+  let arrive = "";
+  try { arrive = sessionStorage.getItem("arrive") || ""; sessionStorage.removeItem("arrive"); } catch { /* bỏ qua */ }
+  if (arrive !== "vortex" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  $("arrive").hidden = false;
+  document.body.classList.add("arriving");
+  setTimeout(() => { $("arrive").hidden = true; document.body.classList.remove("arriving"); }, 1500);
+})();
+
+/* Các thẻ hiện dần khi cuộn tới. */
+const reveal = "IntersectionObserver" in window && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ? new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add("seen"); reveal.unobserve(e.target); }
+  }, { rootMargin: "0px 0px -6% 0px", threshold: 0.06 })
+  : null;
+if (reveal) {
+  document.documentElement.classList.add("rv-io");
+  document.querySelectorAll("#profile > .card").forEach((card) => reveal.observe(card));
+}
 const toLanding = () => location.replace("/#runner");
 let base = `/api/events/${encodeURIComponent(slug)}/runner`;
 let event_ = null;
@@ -180,6 +201,14 @@ async function render(runner) {
   me = runner;
   renderProxy(runner);
   $("p-name").textContent = runner.full_name;
+  $("greet").hidden = false;
+  $("greet").textContent = `Xin chào, ${runner.full_name}`;
+  // huy chương theo đúng gói đăng ký (giống hình huy chương giữa mã QR)
+  const cat = (runner.category || "").toLowerCase();
+  const medal = cat.includes("huy chương") && !cat.includes("không huy chương");
+  $("p-medal").hidden = !cat.includes("huy chương");
+  $("p-medal").className = `pass-medal ${medal ? "yes" : "no"}`;
+  $("p-medal").textContent = medal ? `Có huy chương ${runner.distance || ""}`.trim() : "Không có huy chương";
   $("p-bib").textContent = runner.bib;
   $("p-bib-name").textContent = runner.bib_name || "—";
   $("p-distance").textContent = runner.distance || "—";

@@ -467,6 +467,17 @@ function spinSwap(card, swap, done) {
     setTimeout(() => card.classList.remove("swap-in"), 700);
   }, 950);
 }
+/* Đăng nhập đúng: lốc xoáy cuốn khung đăng nhập và màn hình đầu vào tâm, phủ màu nền, rồi mở
+   Không gian Runner; trang Runner "nhả" ra từ tâm xoáy (cờ arrive trong sessionStorage). */
+async function vortexTo(url) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { location.href = url; return; }
+  try { sessionStorage.setItem("arrive", "vortex"); } catch { /* chế độ riêng tư */ }
+  $("vortex").hidden = false;
+  document.body.classList.add("whirl");
+  await sleep(1400);
+  location.href = url;
+}
+
 function rlLoginBy(phone) {
   if (phone === rlByPhone || $("rl-form").classList.contains("spin")) return;
   rlByPhone = phone;
@@ -495,9 +506,7 @@ $("rl-form").onsubmit = (e) => {
     runnerSession = data.session;
     store("runner", runnerSession);
     $("rl-id").value = "";
-    cover.classList.add("is-leaving");
-    await sleep(420);
-    location.href = "/runner";
+    await vortexTo("/runner");
   });
 };
 

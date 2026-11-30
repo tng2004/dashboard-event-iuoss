@@ -265,3 +265,95 @@ dialog .row { justify-content: center; }
 .spin [data-swap]{animation:swap-out .22s ease forwards}          /* ô cũ ẩn ngay khi bắt đầu quay */
 .swap-in [data-swap]{animation:swap-in .6s cubic-bezier(.22,.61,.36,1) both}   /* quay xong mới hiện ô mới */
 @media (prefers-reduced-motion:reduce){.spin,.spin [data-swap],.swap-in [data-swap]{animation:none}}
+
+/* =====================================================================
+   TRANG RUNNER (body.runner-page): dịu mắt, ấm áp, chuyển động chậm và nhẹ.
+   ===================================================================== */
+.runner-page{isolation:isolate;--warm:#ffd08a;--warm-2:#fff1cf;--soft-ease:cubic-bezier(.22,.61,.36,1)}   /* để vầng sáng nền (z-index -1) nằm trên nền body */
+/* nền: ba vầng sáng (chàm, tím, hổ phách) trôi rất chậm */
+.glow{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.glow i{position:absolute;border-radius:50%;filter:blur(80px);opacity:.5}
+.glow i:nth-child(1){width:460px;height:460px;top:-140px;right:-120px;background:#4b47ff;animation:g-drift 26s ease-in-out infinite alternate}
+.glow i:nth-child(2){width:380px;height:380px;top:45%;left:-170px;background:#6a3fd1;opacity:.3;animation:g-drift 32s ease-in-out infinite alternate-reverse}
+.glow i:nth-child(3){width:360px;height:360px;bottom:-140px;right:-60px;background:#ffb862;opacity:.12;animation:g-drift 36s ease-in-out infinite alternate}
+@keyframes g-drift{to{transform:translate(-50px,60px) scale(1.12)}}
+
+/* tiêu đề: hiện từ mờ sang rõ, chữ nghiêng có vệt sáng ấm lướt qua chậm */
+.runner-page .hero h1{animation:soft-in 1.2s var(--soft-ease) .1s both}
+.runner-page .hero h1 em{color:transparent;padding-right:.06em;
+  background:linear-gradient(100deg,var(--lime) 0%,var(--lime) 40%,var(--warm-2) 48%,var(--warm) 52%,var(--lime) 60%,var(--lime) 100%);
+  background-size:280% 100%;background-position:100% 0;-webkit-background-clip:text;background-clip:text;animation:glint 12s ease-in-out 2s infinite}
+.runner-page .hero .eyebrow{animation:soft-in 1s var(--soft-ease) both}
+.runner-page .eyebrow::before{background:linear-gradient(90deg,transparent,var(--warm),var(--lime))}
+.greet{margin:12px 0 0;font:italic 400 clamp(18px,2.6vw,22px)/1.4 var(--serif);color:var(--warm-2);animation:soft-in 1.2s var(--soft-ease) .35s both}
+@keyframes soft-in{from{opacity:0;transform:translateY(14px);filter:blur(8px)}to{opacity:1;transform:none;filter:none}}
+@keyframes glint{0%,66%{background-position:100% 0}92%,100%{background-position:0 0}}
+
+/* thẻ: viền mềm hơn, rê chuột thì ánh vàng ấm; hiện dần khi cuộn tới */
+.runner-page .card{border-color:rgba(255,255,255,.1);
+  background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.02));
+  transition:border-color .6s ease,box-shadow .6s ease}
+.runner-page .card:hover{border-color:rgba(255,208,138,.26);box-shadow:0 24px 60px rgba(5,4,30,.4),inset 0 1px 0 rgba(255,255,255,.12)}
+.runner-page h2{position:relative;padding-bottom:12px}
+.runner-page h2::after{content:"";position:absolute;left:0;bottom:0;width:44px;height:1px;background:linear-gradient(90deg,var(--warm),var(--lime),transparent)}
+.rv-io #profile > .card{opacity:0;transform:translateY(24px);filter:blur(6px);animation:none;
+  transition:opacity .9s ease,transform 1.1s var(--soft-ease),filter .9s ease,border-color .6s ease,box-shadow .6s ease}
+.rv-io #profile > .card.seen{opacity:1;transform:none;filter:none}
+
+/* lối tắt: dính dưới thanh trên cùng, kính mờ */
+.runner-page .quick{position:sticky;top:60px;z-index:30;margin:0 -6px 18px;padding:8px 6px 10px;
+  background:linear-gradient(180deg,rgba(18,16,63,.82),rgba(18,16,63,.55) 75%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.runner-page .quick a{transition:color .4s,border-color .4s,background .4s}
+.runner-page .quick a:hover{background:rgba(255,208,138,.08);border-color:rgba(255,208,138,.4)}
+
+/* thẻ VĐV: vệt sáng lướt chéo rất chậm, mã QR nổi trên quầng sáng ấm */
+.runner-page .pass{isolation:isolate}
+.runner-page .pass::before{content:"";position:absolute;inset:-40%;z-index:-1;pointer-events:none;
+  background:linear-gradient(115deg,transparent 42%,rgba(255,240,205,.16) 50%,transparent 58%);
+  transform:translateX(-60%);animation:pass-sheen 10s ease-in-out 1.5s infinite}
+@keyframes pass-sheen{0%,60%{transform:translateX(-60%)}100%{transform:translateX(60%)}}
+.runner-page #p-bib{color:var(--lime);letter-spacing:.04em}
+.pass-medal{display:inline-flex;align-items:center;gap:8px;margin:-8px 0 18px;padding:6px 14px 6px 10px;border-radius:999px;
+  font:700 13px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase}
+.pass-medal::before{content:"";width:16px;height:16px;border-radius:50%;flex:none}
+.pass-medal.yes{color:#2a1d00;background:linear-gradient(180deg,#ffe6a3,#f2c230);box-shadow:0 6px 18px rgba(242,194,48,.3)}
+.pass-medal.yes::before{background:radial-gradient(circle at 35% 35%,#fff6d6,#f2c230 55%,#b8860b);box-shadow:inset 0 0 0 2px rgba(255,255,255,.5)}
+.pass-medal.no{color:var(--soft);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2)}
+.pass-medal.no::before{border:2px solid rgba(255,255,255,.35)}
+.runner-page .qr{animation:qr-in 1s var(--soft-ease) both;box-shadow:0 18px 40px rgba(5,4,30,.4),0 0 0 8px rgba(255,255,255,.04),0 0 60px rgba(255,208,138,.18)}
+@keyframes qr-in{from{opacity:0;transform:scale(.94);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+
+/* đơn miễn trừ: khung đọc có mép dưới mờ dần, thanh cuộn mảnh */
+.runner-page .terms-text{scrollbar-width:thin;scrollbar-color:rgba(214,245,107,.4) transparent;
+  -webkit-mask-image:linear-gradient(180deg,#000 88%,rgba(0,0,0,.55));mask-image:linear-gradient(180deg,#000 88%,rgba(0,0,0,.55))}
+.runner-page .terms-text::-webkit-scrollbar{width:6px}
+.runner-page .terms-text::-webkit-scrollbar-thumb{background:rgba(214,245,107,.4);border-radius:6px}
+
+/* nút: chính có vệt sáng nhẹ; đăng xuất nhạt hơn */
+.runner-page .primary{position:relative;overflow:hidden}
+.runner-page .primary::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.5) 50%,transparent 65%);transform:translateX(-120%);animation:btn-shine 7s ease-in-out 3s infinite}
+@keyframes btn-shine{55%,100%{transform:translateX(120%)}}
+.runner-page #logout{margin-top:8px;color:var(--muted);background:transparent;border-color:rgba(255,255,255,.12)}
+.runner-page #logout:hover{color:var(--err);border-color:rgba(255,111,177,.4);background:rgba(255,111,177,.06)}
+
+/* nhả ra từ tâm xoáy khi vừa đăng nhập ở trang chủ (khoảng 1,4 giây) */
+.arrive{position:fixed;inset:0;z-index:95;display:grid;place-items:center;overflow:hidden;pointer-events:none;
+  background:#12103f;animation:arrive-veil 1.4s cubic-bezier(.4,0,.2,1) forwards}
+.arrive i{position:absolute;width:150vmax;height:150vmax;border-radius:50%;
+  background:conic-gradient(from 0deg,transparent 0 6%,rgba(214,245,107,.55) 13%,transparent 21% 31%,rgba(255,208,138,.5) 39%,
+    transparent 47% 56%,rgba(132,120,255,.55) 64%,transparent 72% 81%,rgba(214,245,107,.4) 90%,transparent);
+  -webkit-mask:radial-gradient(circle,transparent 0 3%,#000 9% 38%,transparent 62%);mask:radial-gradient(circle,transparent 0 3%,#000 9% 38%,transparent 62%);
+  animation:unwind 1.4s cubic-bezier(.2,.7,.3,1) forwards}
+.arrive i:nth-child(2){width:100vmax;height:100vmax;filter:blur(8px);animation-name:unwind-rev}
+@keyframes arrive-veil{0%{background-color:#12103f}55%{background-color:rgba(18,16,63,.6)}100%{background-color:rgba(18,16,63,0)}}
+@keyframes unwind{from{opacity:.9;transform:scale(1.4) rotate(0)}to{opacity:0;transform:scale(.1) rotate(-900deg)}}
+@keyframes unwind-rev{from{opacity:.7;transform:scale(1.5) rotate(0)}to{opacity:0;transform:scale(.1) rotate(600deg)}}
+body.arriving .hero,body.arriving main{animation:spin-in 1.3s cubic-bezier(.2,.7,.25,1) both}
+body.arriving main{animation-delay:.08s}
+@keyframes spin-in{from{opacity:0;transform:rotate(-10deg) scale(.86);filter:blur(10px)}to{opacity:1;transform:none;filter:none}}
+
+@media (prefers-reduced-motion:reduce){
+  .rv-io #profile > .card{opacity:1;transform:none;filter:none}
+  .arrive,.glow i{display:none}
+}

@@ -6,10 +6,12 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=12">
-  <script src="/static/runner.js?v=20261130l" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=13">
+  <script src="/static/runner.js?v=20261130m" defer></script>
 </head>
-<body>
+<body class="runner-page">
+  <div class="arrive" id="arrive" aria-hidden="true" hidden><i></i><i></i></div>
+  <div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
   <header class="top">
     <div class="top-in">
       <a class="logos" id="back-logos" href="/" aria-label="Về trang chủ">
@@ -24,6 +26,7 @@
   <section class="hero">
     <p class="eyebrow">Không gian Runner</p>
     <h1 id="title">Thông tin <em>của bạn</em></h1>
+    <p class="greet" id="greet" hidden></p>
   </section>
 
   <main>
@@ -85,6 +88,7 @@
           <span class="pass-k">Runner pass</span>
         </div>
         <p class="pass-name" id="p-name"></p>
+        <p class="pass-medal" id="p-medal" hidden></p>
         <div class="pass-grid">
           <div><span>Cự ly</span><b id="p-distance"></b></div>
           <div><span>Tên trên BIB</span><b id="p-bib-name"></b></div>
