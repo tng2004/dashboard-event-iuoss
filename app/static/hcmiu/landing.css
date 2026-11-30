@@ -567,6 +567,7 @@ dialog::backdrop{background:rgba(6,5,24,.82);backdrop-filter:blur(6px);-webkit-b
   50%{transform:perspective(1400px) rotateY(180deg) scale(.94)}
   100%{transform:perspective(1400px) rotateY(360deg) scale(1)}}
 @keyframes swap-out{to{opacity:0;transform:translateY(-6px);filter:blur(4px)}}
-@keyframes swap-in{0%,50%{opacity:0;transform:translateY(8px);filter:blur(4px)}100%{opacity:1;transform:none;filter:none}}
+@keyframes swap-in{from{opacity:0;transform:translateY(10px);filter:blur(4px)}to{opacity:1;transform:none;filter:none}}
 .spin{animation:card-spin .95s cubic-bezier(.65,0,.35,1);will-change:transform}
-.spin [data-swap]{animation:swap-in .95s cubic-bezier(.22,.61,.36,1) both}
+.spin [data-swap]{animation:swap-out .22s ease forwards}          /* ô cũ ẩn ngay khi bắt đầu quay */
+.swap-in [data-swap]{animation:swap-in .6s cubic-bezier(.22,.61,.36,1) both}   /* quay xong mới hiện ô mới */

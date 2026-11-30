@@ -275,17 +275,19 @@ $("login").onsubmit = (e) => {
 };
 
 
-/* Đổi cách đăng nhập (CCCD <-> SĐT + ngày sinh): khung xoay một vòng 360° quanh trục dọc;
-   ô nhập cũ mờ đi, đổi ô ở giữa vòng xoay, ô mới hiện dần khi khung quay về chính diện.
-   Máy bật "Giảm chuyển động" thì đổi ngay, không xoay. */
+/* Đổi cách đăng nhập (CCCD <-> SĐT + ngày sinh): ô nhập cũ mờ đi, khung xoay trọn một vòng 360°
+   quanh trục dọc, quay xong mới hiện ô nhập mới (mờ sang rõ). Máy bật "Giảm chuyển động" thì đổi ngay. */
 function spinSwap(card, swap, done) {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { swap(); done(); return; }
   if (card.classList.contains("spin")) return;
+  card.classList.remove("swap-in");
   card.classList.add("spin");
-  setTimeout(swap, 450);
   setTimeout(() => {
     card.classList.remove("spin");
+    swap();
+    card.classList.add("swap-in");
     done();
+    setTimeout(() => card.classList.remove("swap-in"), 700);
   }, 950);
 }
 function loginBy(phone) {
