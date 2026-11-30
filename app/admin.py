@@ -24,7 +24,7 @@ from . import db as database
 from . import features, permissions, runners, vision
 from .config import settings
 from .db import (DEFAULT_BIB_PATTERN, AdminLog, AdminRole, AdminUser, AdminUserRole, Bib, Event, EventSettings,
-                 Face, Photo, Runner, RunnerProfile)
+                 Face, Photo, Runner, RunnerProfile, RunnerProxy)
 from .security import hash_code, verify_password
 
 router = APIRouter(prefix="/api/admin")
@@ -372,7 +372,14 @@ def _profiles(db, rows) -> dict[int, RunnerProfile]:
         if ids else {}
 
 
-def runner_row(r: Runner, conf: EventSettings | None, profile: RunnerProfile | None = None) -> dict:
+def _proxies(db, rows) -> dict[int, RunnerProxy]:
+    ids = [r.id for r in rows]
+    return {p.runner_id: p for p in db.scalars(select(RunnerProxy).where(RunnerProxy.runner_id.in_(ids)))} \
+        if ids else {}
+
+
+def runner_row(r: Runner, conf: EventSettings | None, profile: RunnerProfile | None = None,
+               proxy: RunnerProxy | None = None) -> dict:
     accepted = (not (conf and conf.terms)) or bool(r.terms_accepted_at and r.terms_accepted_at >= conf.terms_updated_at)
     p = profile or RunnerProfile()
     return {"bib": r.bib, "bib_name": r.bib_name, "full_name": r.full_name, "distance": r.distance,
@@ -383,7 +390,9 @@ def runner_row(r: Runner, conf: EventSettings | None, profile: RunnerProfile | N
             "category": p.category or "", "email": p.email or "", "has_id_number": bool(p.id_hash),
             "birth_date": p.birth_date.strftime("%d/%m/%Y") if p.birth_date else "",
             "checked_in_at": _time(p.checked_in_at), "proxy_name": p.proxy_name or "",
-            "proxy_phone": p.proxy_phone or "", "email_sent_at": _time(p.email_sent_at)}
+            "proxy_phone": p.proxy_phone or "", "email_sent_at": _time(p.email_sent_at),
+            "proxy_declared": {"name": proxy.name, "phone": proxy.phone, "declared_at": _time(proxy.declared_at)}
+            if proxy else None}
 
 
 def _runner_query(event: Event, conf: EventSettings | None, q: str, status: str):
@@ -430,9 +439,9 @@ def list_runners(q: str = "", status: RunnerFilter = "all", page: int = 1,
     with database.SessionLocal() as db:
         total = db.scalar(select(func.count()).select_from(stmt.subquery()))
         rows = db.scalars(stmt.order_by(Runner.bib).offset((page - 1) * size).limit(size)).all()
-        profiles = _profiles(db, rows)
+        profiles, proxies = _profiles(db, rows), _proxies(db, rows)
     return {"total": total, "page": page, "pages": max(1, -(-total // size)),
-            "results": [runner_row(r, conf, profiles.get(r.id)) for r in rows]}
+            "results": [runner_row(r, conf, profiles.get(r.id), proxies.get(r.id)) for r in rows]}
 
 
 @router.get("/events/{slug}/runners.csv", dependencies=[Depends(need("runners.export"))])
@@ -441,21 +450,25 @@ def export_runners(q: str = "", status: RunnerFilter = "all", event: Event = Dep
     conf = _conf(event)
     with database.SessionLocal() as db:
         rows = db.scalars(_runner_query(event, conf, q[:100], status).order_by(Runner.bib)).all()
-        profiles = {}
+        profiles, proxies = {}, {}
         for start in range(0, len(rows), 1000):   # IN (...) theo từng nhóm cho danh sách lớn
             profiles.update(_profiles(db, rows[start:start + 1000]))
+            proxies.update(_proxies(db, rows[start:start + 1000]))
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Số BIB", "Tên BIB", "Họ tên", "Cự ly", "Size áo", "Số điện thoại", "Đối tượng", "Email",
-                     "Ngày sinh", "Xác nhận điều khoản", "Nhận đồ lúc", "Người nhận thay", "SĐT người nhận thay",
+                     "Ngày sinh", "Xác nhận điều khoản", "Uỷ quyền nhận thay cho", "SĐT người được uỷ quyền",
+                     "Nhận đồ lúc", "Người nhận thay", "SĐT người nhận thay",
                      "Check-in lúc", "Gửi email lúc", "Gửi ảnh lúc", "Có chứng nhận"])
     t = lambda v: (v or "").replace("T", " ")  # noqa: E731
     for r in rows:
-        d = runner_row(r, conf, profiles.get(r.id))
+        d = runner_row(r, conf, profiles.get(r.id), proxies.get(r.id))
         # thêm dấu ' trước số điện thoại để Excel không bỏ số 0 ở đầu
         writer.writerow([d["bib"], d["bib_name"], d["full_name"], d["distance"], d["shirt_size"], "'" + d["phone"],
                          d["category"], d["email"], d["birth_date"],
-                         "Đã xác nhận" if d["terms_accepted"] else "Chưa", t(d["shirt_received_at"]),
+                         "Đã xác nhận" if d["terms_accepted"] else "Chưa",
+                         d["proxy_declared"]["name"] if d["proxy_declared"] else "",
+                         "'" + d["proxy_declared"]["phone"] if d["proxy_declared"] else "", t(d["shirt_received_at"]),
                          d["proxy_name"], "'" + d["proxy_phone"] if d["proxy_phone"] else "",
                          t(d["checked_in_at"]), t(d["email_sent_at"]),
                          t(d["photo_at"]), "Có" if d["certificate"] else "Chưa"])
@@ -498,7 +511,8 @@ def edit_runner(bib: str, body: RunnerUpdate, event: Event = Depends(admin_event
             if value != getattr(runner, field):
                 changes.append(f"{field}: {getattr(runner, field)} → {value}")
                 setattr(runner, field, value)
-        result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id))
+        result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id),
+                            db.get(RunnerProxy, runner.id))
     if changes:
         log_action(admin.username, "Sửa VĐV", f"{event.slug} BIB {result['bib']}: {'; '.join(changes)}")
     return result
@@ -521,7 +535,8 @@ def admin_pickup(bib: str, received: bool = True, event: Event = Depends(admin_e
                 profile.proxy_name = profile.proxy_phone = ""
         db.flush()
         db.refresh(runner)
-        result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id))
+        result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id),
+                            db.get(RunnerProxy, runner.id))
     log_action(admin.username, "Phát áo" if received else "Huỷ phát áo", f"{event.slug} BIB {result['bib']}")
     return result
 

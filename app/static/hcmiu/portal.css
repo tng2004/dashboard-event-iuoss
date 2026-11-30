@@ -230,3 +230,14 @@ dialog .row { justify-content: center; }
 .terms-more { margin: -6px 0 14px; font-size: 13.5px; color: var(--lime); text-align: center; }
 .check.is-locked { opacity: .45; cursor: not-allowed; }
 .check.is-locked input { cursor: not-allowed; }
+
+/* Uỷ quyền nhận racekit (thẻ VĐV và quầy) */
+.pass-proxy { margin-top: 16px; padding-top: 16px; border-top: 1px dashed rgba(255,255,255,.35); }
+.pass-proxy p { margin: 6px 0 10px; font-size: 14px; line-height: 1.6; color: rgba(255,255,255,.85); }
+.pass-proxy label { display: block; margin: 10px 0 6px; font-size: 14px; }
+.proxy-who { font-size: 16px !important; }
+.proxy-who b { color: var(--lime); }
+.proxy-declared { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(214,245,107,.45);
+  background: rgba(214,245,107,.08); }
+.proxy-declared .pass-k { margin: 0 0 4px; }
+.proxy-declared .proxy-who { margin: 0 0 10px; }

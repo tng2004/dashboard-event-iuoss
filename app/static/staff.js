@@ -81,9 +81,6 @@ function setMode(next) {
 
 function resetProxy() {
   $("proxy-on").checked = false;
-  $("proxy-box").hidden = true;
-  $("proxy-name").value = "";
-  $("proxy-phone").value = "";
 }
 
 function render(runner, scroll = true) {
@@ -105,6 +102,15 @@ function render(runner, scroll = true) {
     : "Chưa nhận";
   $("r-checkin").textContent = checked ? `Đã check-in lúc ${when(runner.checked_in_at)}` : "Chưa";
   $("r-shirt").textContent = runner.shirt_size || "—";
+  const declared = runner.proxy_declared;
+  $("proxy-declared").hidden = !declared;
+  $("proxy-none").hidden = Boolean(declared);
+  if (declared) {
+    $("proxy-d-name").textContent = declared.name;
+    $("proxy-d-phone").textContent = ` · ${declared.phone}`;
+  } else {
+    $("proxy-on").checked = false;
+  }
   $("give-box").hidden = received;
   $("undo").hidden = !received;
   $("checkin").hidden = checked;
@@ -383,16 +389,11 @@ async function act(path, body, message) {
 
 $("mode-pickup").onclick = () => setMode("pickup");
 $("mode-checkin").onclick = () => setMode("checkin");
-$("proxy-on").onchange = () => {
-  $("proxy-box").hidden = !$("proxy-on").checked;
-  if ($("proxy-on").checked) $("proxy-name").focus();
-};
 
 $("give").onclick = () => run(async () => {
-  const proxy = $("proxy-on").checked;
-  const body = proxy ? { proxy_name: $("proxy-name").value.trim(), proxy_phone: $("proxy-phone").value.trim() } : {};
-  if (proxy && (!body.proxy_name || !body.proxy_phone)) throw new Error("Nhập họ tên và SĐT của người nhận thay.");
-  const who = proxy ? ` (nhận thay: ${body.proxy_name})` : "";
+  const proxy = $("proxy-on").checked && Boolean(current.proxy_declared);
+  const body = { proxy };
+  const who = proxy ? ` (nhận thay: ${current.proxy_declared.name})` : "";
   await act("pickup", body, `Đã phát đồ size ${current.shirt_size || "—"} cho BIB ${current.bib}${who}.`);
 });
 $("undo").onclick = () => run(() => act("undo", {}, "Đã huỷ xác nhận phát đồ."));

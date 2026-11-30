@@ -444,6 +444,8 @@ function fillRunner(r) {
     el("dt", { text: "Email" }), el("dd", { text: r.email ? `${r.email}${r.email_sent_at ? ` (đã gửi ${when(r.email_sent_at)})` : " (chưa gửi)"}` : "—" }),
     el("dt", { text: "Ngày sinh" }), el("dd", { text: r.birth_date || "—" }),
     el("dt", { text: "CCCD" }), el("dd", { text: r.has_id_number ? "Đã có" : "Chưa có" }),
+    el("dt", { text: "Uỷ quyền" }), el("dd", { text: r.proxy_declared
+      ? `${r.proxy_declared.name} (${r.proxy_declared.phone}) · khai báo ${when(r.proxy_declared.declared_at)}` : "Không" }),
     el("dt", { text: "Nhận đồ" }), el("dd", { text: r.shirt_received_at
       ? when(r.shirt_received_at) + (r.proxy_name ? ` · nhận thay: ${r.proxy_name} (${r.proxy_phone})` : "") : "Chưa nhận" }),
     el("dt", { text: "Check-in" }), el("dd", { text: r.checked_in_at ? when(r.checked_in_at) : "Chưa" }),

@@ -137,6 +137,32 @@ async function renderQr(runner) {
   if (runner.terms_accepted) await loadImage("qr-img", `${base}/qr`);
 }
 
+/* Uỷ quyền nhận racekit: VĐV khai báo trước người nhận thay, quầy chỉ phát cho đúng người đó. */
+function renderProxy(runner) {
+  const proxy = runner.proxy;
+  const received = Boolean(runner.shirt_received_at);
+  $("proxy-card").hidden = received && !proxy;
+  $("proxy-form").hidden = true;
+  $("proxy-none").hidden = Boolean(proxy);
+  $("proxy-show").hidden = !proxy;
+  $("proxy-actions").hidden = received;
+  $("proxy-hint").hidden = received;
+  if (proxy) {
+    $("proxy-who-name").textContent = proxy.name;
+    $("proxy-who-phone").textContent = ` · ${proxy.phone}`;
+  }
+}
+
+function openProxyForm(proxy) {
+  $("proxy-name").value = proxy ? proxy.name : "";
+  $("proxy-phone").value = proxy ? proxy.phone : "";
+  $("proxy-agree").checked = false;
+  $("proxy-none").hidden = true;
+  $("proxy-show").hidden = true;
+  $("proxy-form").hidden = false;
+  $("proxy-name").focus();
+}
+
 /* Chưa xác nhận miễn trừ trách nhiệm thì đưa phần đó lên đầu, xác nhận rồi thì thẻ VĐV lên đầu. */
 function arrange(runner) {
   const pending = runner.has_terms && !runner.terms_accepted;
@@ -146,6 +172,8 @@ function arrange(runner) {
 }
 
 async function render(runner) {
+  me = runner;
+  renderProxy(runner);
   $("p-name").textContent = runner.full_name;
   $("p-bib").textContent = runner.bib;
   $("p-bib-name").textContent = runner.bib_name || "—";
@@ -273,3 +301,23 @@ $("photo-input").onchange = (e) => {
 $("logout").onclick = () => { logout(); status(""); };
 
 run(start);
+
+let me = null;
+$("proxy-add").onclick = () => openProxyForm(null);
+$("proxy-edit").onclick = () => openProxyForm(me && me.proxy);
+$("proxy-cancel").onclick = () => renderProxy(me);
+$("proxy-form").onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const response = await api(`${base}/proxy`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("proxy-name").value.trim(), phone: $("proxy-phone").value.trim() }),
+    });
+    await render(await response.json());
+    status("Đã lưu người nhận thay.");
+  });
+};
+$("proxy-remove").onclick = () => run(async () => {
+  await render(await (await api(`${base}/proxy`, { method: "DELETE" })).json());
+  status("Đã huỷ uỷ quyền.");
+});

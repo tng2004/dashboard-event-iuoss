@@ -6,8 +6,8 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=6">
-  <script src="/static/runner.js?v=20261130e" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=7">
+  <script src="/static/runner.js?v=20261130f" defer></script>
 </head>
 <body>
   <header class="top">
@@ -103,6 +103,34 @@
           <li id="state-received" hidden></li>
           <li id="state-checkin" hidden></li>
         </ul>
+
+        <div class="pass-proxy" id="proxy-card">
+          <p class="pass-k">Uỷ quyền nhận racekit</p>
+          <div id="proxy-none">
+            <p>Không tự đến nhận được? Khai báo trước người nhận thay. Quầy chỉ phát cho đúng người bạn khai báo.</p>
+            <button type="button" id="proxy-add" class="wide">Uỷ quyền người nhận thay</button>
+          </div>
+          <div id="proxy-show" hidden>
+            <p class="proxy-who"><b id="proxy-who-name"></b><span id="proxy-who-phone"></span></p>
+            <p id="proxy-hint">Gửi ảnh chụp mã QR ở trên cho người này. Người nhận thay mang theo CCCD để nhân viên đối chiếu.</p>
+            <div class="row" id="proxy-actions">
+              <button type="button" id="proxy-edit">Sửa</button>
+              <button type="button" id="proxy-remove">Huỷ uỷ quyền</button>
+            </div>
+          </div>
+          <form id="proxy-form" hidden>
+            <label for="proxy-name">Họ tên người nhận thay</label>
+            <input id="proxy-name" class="block" maxlength="200" autocomplete="off" required>
+            <label for="proxy-phone">Số điện thoại người nhận thay</label>
+            <input id="proxy-phone" class="block" type="tel" inputmode="tel" maxlength="20" autocomplete="off" required>
+            <label class="check"><input type="checkbox" id="proxy-agree" required>
+              <span>Tôi uỷ quyền cho người này nhận racekit thay tôi và chịu trách nhiệm về việc uỷ quyền này.</span></label>
+            <div class="row">
+              <button class="primary">Lưu uỷ quyền</button>
+              <button type="button" id="proxy-cancel">Thôi</button>
+            </div>
+          </form>
+        </div>
       </div>
 
       <div class="card" id="photo-card">

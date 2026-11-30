@@ -384,12 +384,22 @@ def test_terms_qr_and_shirt_pickup(client):
     assert search("").status_code == 400
     assert client.get(f"{staff_url}/search", params={"q": "502"}).status_code == 401
 
-    # nhận thay: cần đủ họ tên và SĐT người nhận
-    half = client.post(f"{staff_url}/pickup", json={"token": token, "proxy_name": "Lê Mẹ"}, headers=staff)
-    assert half.status_code == 400
-    given = client.post(f"{staff_url}/pickup", headers=staff,
-                        json={"token": token, "proxy_name": " Lê  Mẹ ", "proxy_phone": "0988 777 666"}).json()
+    # nhận thay: VĐV phải khai báo trước người nhận thay, quầy chỉ phát cho đúng người đó
+    not_declared = client.post(f"{staff_url}/pickup", json={"token": token, "proxy": True}, headers=staff)
+    assert not_declared.status_code == 400 and "chưa khai báo" in not_declared.json()["detail"]
+    assert client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()["proxy_declared"] is None
+    proxy_url = f"{runner_url}/proxy"
+    assert client.put(proxy_url, json={"name": "Lê Mẹ", "phone": "123"}).status_code == 401
+    assert client.put(proxy_url, headers=auth, json={"name": "Lê Mẹ", "phone": "123"}).status_code == 400
+    assert client.put(proxy_url, headers=auth, json={"name": " ", "phone": "0988777666"}).status_code == 400
+    client.put(proxy_url, headers=auth, json={"name": "Người Khác", "phone": "0911000000"})
+    declared = client.put(proxy_url, headers=auth, json={"name": " Lê  Mẹ ", "phone": "0988 777 666"}).json()["proxy"]
+    assert (declared["name"], declared["phone"]) == ("Lê Mẹ", "0988777666")
+    seen = client.get(f"{staff_url}/runner", params={"t": token}, headers=staff).json()["proxy_declared"]
+    assert seen["name"] == "Lê Mẹ"
+    given = client.post(f"{staff_url}/pickup", headers=staff, json={"token": token, "proxy": True}).json()
     assert given["shirt_received_at"] and (given["proxy_name"], given["proxy_phone"]) == ("Lê Mẹ", "0988777666")
+    assert client.delete(proxy_url, headers=auth).status_code == 409   # đã nhận thì không đổi được
     again = client.post(f"{staff_url}/pickup", json={"token": token}, headers=staff)
     assert again.status_code == 409 and "đã nhận đồ" in again.json()["detail"]
     assert client.get(f"{staff_url}/stats", headers=staff).json()["received"] == 1

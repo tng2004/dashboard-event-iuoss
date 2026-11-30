@@ -7,8 +7,8 @@
   <title>Quầy VĐV</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=6">
-  <script src="/static/staff.js?v=20261130h" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=7">
+  <script src="/static/staff.js?v=20261130i" defer></script>
 </head>
 <body>
   <header class="top">
@@ -97,13 +97,13 @@
         <div id="pickup-panel">
           <div class="shirt"><span>Size áo</span><strong id="r-shirt"></strong></div>
           <div id="give-box">
-            <label class="check"><input type="checkbox" id="proxy-on"><span>Người khác nhận thay (uỷ quyền)</span></label>
-            <div id="proxy-box" hidden>
-              <label for="proxy-name">Họ tên người nhận thay</label>
-              <input id="proxy-name" class="block" maxlength="200" autocomplete="off">
-              <label for="proxy-phone">SĐT người nhận thay</label>
-              <input id="proxy-phone" class="block" type="tel" inputmode="tel" maxlength="20" autocomplete="off">
+            <div id="proxy-declared" class="proxy-declared" hidden>
+              <p class="pass-k">VĐV đã uỷ quyền cho</p>
+              <p class="proxy-who"><b id="proxy-d-name"></b><span id="proxy-d-phone"></span></p>
+              <label class="check"><input type="checkbox" id="proxy-on">
+                <span>Người đến nhận là người được uỷ quyền (đã đối chiếu CCCD)</span></label>
             </div>
+            <p id="proxy-none" class="hint">VĐV chưa uỷ quyền người nhận thay: chỉ chính VĐV được nhận.</p>
             <button type="button" id="give" class="primary wide">Xác nhận đã phát đồ</button>
           </div>
           <button type="button" id="undo" class="wide" hidden>Huỷ xác nhận phát đồ (bấm nhầm)</button>

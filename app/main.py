@@ -23,7 +23,7 @@ from sqlalchemy import func, or_, select, update
 from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
 from .config import settings
-from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerProfile
+from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, RateLimiter, SessionStore
 from .matcher import FaceIndex
 from .security import verify_code
@@ -65,9 +65,13 @@ class PickupRequest(BaseModel):
 
 
 class HandoverRequest(PickupRequest):
-    """Phát đồ. Có người nhận thay (uỷ quyền) thì ghi họ tên và số điện thoại người đó."""
-    proxy_name: str = Field("", max_length=200)
-    proxy_phone: str = Field("", max_length=32)
+    """Phát đồ. proxy=True: phát cho người nhận thay mà VĐV đã khai báo trước (bảng runner_proxies)."""
+    proxy: bool = False
+
+
+class ProxyRequest(BaseModel):
+    name: str = Field(max_length=200)
+    phone: str = Field(max_length=32)
 
 
 def create_app() -> FastAPI:
@@ -376,6 +380,12 @@ def load_profile(runner: Runner) -> RunnerProfile:
         return db.get(RunnerProfile, runner.id) or RunnerProfile(runner_id=runner.id, event_id=runner.event_id)
 
 
+def load_proxy(runner: Runner) -> dict | None:
+    with database.SessionLocal() as db:
+        proxy = db.get(RunnerProxy, runner.id)
+    return {"name": proxy.name, "phone": proxy.phone, "declared_at": _time(proxy.declared_at)} if proxy else None
+
+
 def runner_json(event: Event, runner: Runner):
     conf = load_settings(event)
     profile = load_profile(runner)
@@ -388,7 +398,7 @@ def runner_json(event: Event, runner: Runner):
             "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
             "pickup_enabled": features.pickup_ready(event.id, conf),
             "shirt_received_at": _time(runner.shirt_received_at), "proxy_name": profile.proxy_name,
-            "checked_in_at": _time(profile.checked_in_at), "features": flags}
+            "checked_in_at": _time(profile.checked_in_at), "features": flags, "proxy": load_proxy(runner)}
 
 
 def get_runner(request: Request, event: Event = Depends(get_event),
@@ -481,6 +491,35 @@ def runner_accept_terms(current=Depends(get_runner)):
     return runner_json(event, saved)
 
 
+@api.put("/events/{slug}/runner/proxy")
+def runner_set_proxy(body: ProxyRequest, current=Depends(get_runner)):
+    """VĐV khai báo (hoặc sửa) người nhận racekit thay mình."""
+    event, runner = current
+    name, phone = " ".join(body.name.split()), runners.normalize_phone(body.phone)
+    if len(name) < 2:
+        raise HTTPException(400, "Nhập họ tên người nhận thay.")
+    if not re.fullmatch(r"0\d{9,10}", phone):
+        raise HTTPException(400, "Số điện thoại người nhận thay không hợp lệ.")
+    if runner.shirt_received_at:
+        raise HTTPException(409, "Bạn đã nhận racekit, không đổi được người nhận thay.")
+    with database.SessionLocal.begin() as db:
+        db.merge(RunnerProxy(runner_id=runner.id, event_id=event.id, name=name, phone=phone,
+                             declared_at=datetime.now()))
+    return runner_json(event, runner)
+
+
+@api.delete("/events/{slug}/runner/proxy")
+def runner_clear_proxy(current=Depends(get_runner)):
+    event, runner = current
+    if runner.shirt_received_at:
+        raise HTTPException(409, "Bạn đã nhận racekit, không đổi được người nhận thay.")
+    with database.SessionLocal.begin() as db:
+        proxy = db.get(RunnerProxy, runner.id)
+        if proxy:
+            db.delete(proxy)
+    return runner_json(event, runner)
+
+
 @api.get("/events/{slug}/runner/qr")
 def runner_qr(request: Request, current=Depends(get_runner)):
     """Mã QR nhận áo: là đường dẫn tới trang nhân viên, quét bằng camera điện thoại là mở được."""
@@ -555,7 +594,7 @@ def staff_json(event: Event, runner: Runner):
             "terms_accepted": terms_accepted(runner, load_settings(event)),
             "shirt_received_at": _time(runner.shirt_received_at),
             "proxy_name": profile.proxy_name, "proxy_phone": profile.proxy_phone,
-            "checked_in_at": _time(profile.checked_in_at),
+            "checked_in_at": _time(profile.checked_in_at), "proxy_declared": load_proxy(runner),
             "token": runners.pickup_token(event.id, runner.id)}
 
 
@@ -624,10 +663,13 @@ def staff_stats(event: Event = Depends(get_staff)):
 @api.post("/events/{slug}/staff/pickup")
 def staff_pickup(body: HandoverRequest, request: Request, event: Event = Depends(get_staff)):
     """Đánh dấu đã nhận đồ. Một câu UPDATE có điều kiện để 2 máy quét cùng lúc không phát trùng."""
-    proxy_name, proxy_phone = " ".join(body.proxy_name.split()), runners.normalize_phone(body.proxy_phone)
-    if (proxy_name or body.proxy_phone.strip()) and not (proxy_name and re.fullmatch(r"0\d{9,10}", proxy_phone)):
-        raise HTTPException(400, "Nhận thay: cần họ tên và số điện thoại hợp lệ của người nhận.")
     runner = staff_find(event, token=body.token)
+    proxy_name = proxy_phone = ""
+    if body.proxy:
+        declared = load_proxy(runner)
+        if not declared:
+            raise HTTPException(400, "VĐV chưa khai báo người nhận thay trên Không gian Runner: chỉ VĐV được nhận.")
+        proxy_name, proxy_phone = declared["name"], declared["phone"]
     runners.ensure_profile(runner)
     with database.SessionLocal.begin() as db:
         done = db.execute(update(Runner).where(Runner.id == runner.id, Runner.shirt_received_at.is_(None))

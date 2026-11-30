@@ -97,6 +97,19 @@ class Runner(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class RunnerProxy(Base):
+    """Người nhận racekit thay do chính VĐV khai báo trước trên Không gian Runner.
+    Quầy chỉ phát cho người nhận thay khi VĐV đã khai báo ở đây."""
+    __tablename__ = "runner_proxies"
+    __table_args__ = (MYSQL,)
+
+    runner_id: Mapped[int] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    phone: Mapped[str] = mapped_column(String(20))
+    declared_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class RunnerProfile(Base):
     """Thông tin thêm của VĐV (bảng riêng để bảng runners không phải ALTER TABLE).
     Số CCCD không lưu nguyên văn, chỉ lưu HMAC(SECRET_KEY) để so khi đăng nhập."""
