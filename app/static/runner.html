@@ -6,8 +6,8 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=10">
-  <script src="/static/runner.js?v=20261130j" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=11">
+  <script src="/static/runner.js?v=20261130k" defer></script>
 </head>
 <body>
   <header class="top">
@@ -42,11 +42,11 @@
         <button type="button" id="by-id" class="active" aria-pressed="true">Số CCCD</button>
         <button type="button" id="by-phone" aria-pressed="false">SĐT + ngày sinh</button>
       </div>
-      <div id="login-id-box">
+      <div id="login-id-box" data-swap>
         <label for="login-id">Số CCCD / hộ chiếu</label>
         <input id="login-id" class="block" maxlength="24" autocomplete="off" autocapitalize="characters" placeholder="CCCD 12 chữ số, hoặc số hộ chiếu">
       </div>
-      <div id="login-phone-box" hidden>
+      <div id="login-phone-box" data-swap hidden>
         <label for="login-phone">Số điện thoại</label>
         <input id="login-phone" class="block" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="09xx xxx xxx">
         <label for="login-birth">Ngày sinh</label>

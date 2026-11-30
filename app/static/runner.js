@@ -274,18 +274,34 @@ $("login").onsubmit = (e) => {
   });
 };
 
+
+/* Đổi cách đăng nhập (CCCD <-> SĐT + ngày sinh): khung xoay một vòng 360° quanh trục dọc;
+   ô nhập cũ mờ đi, đổi ô ở giữa vòng xoay, ô mới hiện dần khi khung quay về chính diện.
+   Máy bật "Giảm chuyển động" thì đổi ngay, không xoay. */
+function spinSwap(card, swap, done) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { swap(); done(); return; }
+  if (card.classList.contains("spin")) return;
+  card.classList.add("spin");
+  setTimeout(swap, 450);
+  setTimeout(() => {
+    card.classList.remove("spin");
+    done();
+  }, 950);
+}
 function loginBy(phone) {
+  if (phone === byPhone || $("login").classList.contains("spin")) return;
   byPhone = phone;
   for (const [id, on] of [["by-id", !phone], ["by-phone", phone]]) {
     $(id).classList.toggle("active", on);
     $(id).setAttribute("aria-pressed", String(on));
   }
-  $("login-id-box").hidden = phone;
-  $("login-phone-box").hidden = !phone;
-  $("login-id").required = !phone;
-  $("login-phone").required = phone;
-  $("login-birth").required = phone;
-  (phone ? $("login-phone") : $("login-id")).focus();
+  spinSwap($("login"), () => {
+    $("login-id-box").hidden = phone;
+    $("login-phone-box").hidden = !phone;
+    $("login-id").required = !phone;
+    $("login-phone").required = phone;
+    $("login-birth").required = phone;
+  }, () => (phone ? $("login-phone") : $("login-id")).focus());
 }
 $("by-id").onclick = () => loginBy(false);
 $("by-phone").onclick = () => loginBy(true);

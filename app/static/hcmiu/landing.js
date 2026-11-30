@@ -451,14 +451,31 @@ for (const link of document.querySelectorAll(".runner-link:not(#c-upload)")) {
 }
 $("rl-back").onclick = closeRunnerLogin;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeRunnerLogin(); });
+
+/* Đổi cách đăng nhập (CCCD <-> SĐT + ngày sinh): khung xoay một vòng 360° quanh trục dọc;
+   ô nhập cũ mờ đi, đổi ô ở giữa vòng xoay, ô mới hiện dần khi khung quay về chính diện.
+   Máy bật "Giảm chuyển động" thì đổi ngay, không xoay. */
+function spinSwap(card, swap, done) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { swap(); done(); return; }
+  if (card.classList.contains("spin")) return;
+  card.classList.add("spin");
+  setTimeout(swap, 450);
+  setTimeout(() => {
+    card.classList.remove("spin");
+    done();
+  }, 950);
+}
 function rlLoginBy(phone) {
+  if (phone === rlByPhone || $("rl-form").classList.contains("spin")) return;
   rlByPhone = phone;
   setPressed([$("rl-by-id"), $("rl-by-phone")], phone ? $("rl-by-phone") : $("rl-by-id"));
-  $("rl-id-box").hidden = phone;
-  $("rl-phone-box").hidden = !phone;
-  $("rl-id").required = !phone;
-  $("rl-phone").required = phone;
-  $("rl-birth").required = phone;
+  spinSwap($("rl-form"), () => {
+    $("rl-id-box").hidden = phone;
+    $("rl-phone-box").hidden = !phone;
+    $("rl-id").required = !phone;
+    $("rl-phone").required = phone;
+    $("rl-birth").required = phone;
+  }, () => (phone ? $("rl-phone") : $("rl-id")).focus({ preventScroll: true }));
 }
 $("rl-by-id").onclick = () => rlLoginBy(false);
 $("rl-by-phone").onclick = () => rlLoginBy(true);

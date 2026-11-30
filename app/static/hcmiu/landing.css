@@ -560,3 +560,13 @@ dialog::backdrop{background:rgba(6,5,24,.82);backdrop-filter:blur(6px);-webkit-b
   .motes,.progress{display:none}
   .cover-img,.cover-logos,.title{translate:none}
 }
+
+/* ---------- Đổi cách đăng nhập: khung xoay 360° (lật 3D quanh trục dọc) ---------- */
+@keyframes card-spin{
+  0%{transform:perspective(1400px) rotateY(0) scale(1)}
+  50%{transform:perspective(1400px) rotateY(180deg) scale(.94)}
+  100%{transform:perspective(1400px) rotateY(360deg) scale(1)}}
+@keyframes swap-out{to{opacity:0;transform:translateY(-6px);filter:blur(4px)}}
+@keyframes swap-in{0%,50%{opacity:0;transform:translateY(8px);filter:blur(4px)}100%{opacity:1;transform:none;filter:none}}
+.spin{animation:card-spin .95s cubic-bezier(.65,0,.35,1);will-change:transform}
+.spin [data-swap]{animation:swap-in .95s cubic-bezier(.22,.61,.36,1) both}
