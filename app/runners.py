@@ -73,6 +73,13 @@ def normalize_id_number(text: str) -> str:
     return digits if 6 <= len(digits) <= 20 else ""
 
 
+def staff_query(slug: str, token: str) -> str:
+    """Phần đuôi đường dẫn trong mã QR. Sự kiện của trang chủ bỏ ?e= cho mã ngắn, thưa, dễ quét
+    (trang quầy tự lấy sự kiện của trang chủ); mã cũ có ?e= vẫn dùng được."""
+    from urllib.parse import quote
+    return f"/staff?t={token}" if slug == settings.landing_event else f"/staff?e={quote(slug)}&t={token}"
+
+
 def has_medal(category: str) -> bool:
     """Đối tượng ghi "... · Có huy chương" / "... · Không huy chương" (theo gói đăng ký)."""
     text = unicodedata.normalize("NFC", category or "").lower()

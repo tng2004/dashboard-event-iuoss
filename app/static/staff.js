@@ -2,8 +2,10 @@
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const slug = params.get("e") || "";
-const base = `/api/events/${encodeURIComponent(slug)}/staff`;
+// /staff không có ?e= thì dùng sự kiện của trang chủ (LANDING_EVENT): link ngắn run-dashboard.iuoss.com/staff
+let slug = params.get("e") || "";
+let base = `/api/events/${encodeURIComponent(slug)}/staff`;
+let shortUrl = false;   // sự kiện của trang chủ: địa chỉ gọn /staff
 let accessCode = "";
 let session = "";
 let current = null;   // VĐV đang hiển thị
@@ -161,14 +163,21 @@ async function openDesk() {
   await refreshStats();
   const token = params.get("t");
   if (token) {
-    history.replaceState(null, "", `/staff?e=${encodeURIComponent(slug)}`);   // không giữ mã trong lịch sử
+    // không giữ mã trong lịch sử
+    history.replaceState(null, "", shortUrl ? "/staff" : `/staff?e=${encodeURIComponent(slug)}`);
     render(await api(`${base}/runner?t=${encodeURIComponent(token)}`));
   }
 }
 
 async function start() {
-  if (!slug) { status("Thiếu tên sự kiện trong đường dẫn.", true); return; }
+
   const [site, events] = await Promise.all([api("/api/site").catch(() => ({})), api("/api/events")]);
+  if (!slug && site.landing_event) {
+    slug = site.landing_event;
+    base = `/api/events/${encodeURIComponent(slug)}/staff`;
+  }
+  if (!slug) { status("Thiếu tên sự kiện trong đường dẫn.", true); return; }
+  shortUrl = slug === site.landing_event;
   // trang này ở tên miền quản trị: "Trang chủ" dẫn về tên miền công khai (PUBLIC_URL)
   const home = (site.public_url || "") + (site.landing_event === slug ? "/" : "/?e=" + encodeURIComponent(slug));
   $("back").href = home;

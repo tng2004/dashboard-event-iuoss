@@ -268,7 +268,8 @@ def staff_link(slug: str, runner_id: int, event_id: int) -> str:
         origin = settings.public_url.rstrip("/")
     else:
         raise RunnerDataError("Chưa đặt ADMIN_HOST hoặc PUBLIC_URL để tạo mã QR.")
-    return f"{origin}/staff?e={quote(slug)}&t={pickup_token(event_id, runner_id)}"
+    from .runners import staff_query
+    return origin + staff_query(slug, pickup_token(event_id, runner_id))
 
 
 def attach_pass(msg: EmailMessage, values: dict, text: str, qr: bytes | None) -> None:

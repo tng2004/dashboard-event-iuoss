@@ -503,7 +503,7 @@ def runner_qr_png(request: Request, current=Depends(get_runner)):
         raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
     if not terms_accepted(runner, conf):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
-    url = f"{staff_origin(request)}/staff?e={event.slug}&t={runners.pickup_token(event.id, runner.id)}"
+    url = staff_origin(request) + runners.staff_query(event.slug, runners.pickup_token(event.id, runner.id))
     category = load_profile(runner).category
     png = vision.qr_png(url, caption=runners.qr_caption(runner.bib, category),
                         badge=runners.medal_badge(runner.distance, category))
@@ -553,7 +553,7 @@ def runner_qr(request: Request, current=Depends(get_runner)):
     if not terms_accepted(runner, conf):
         raise HTTPException(409, "Bạn cần đọc và xác nhận điều khoản cam kết trước khi nhận mã QR.")
     token = runners.pickup_token(event.id, runner.id)
-    url = f"{staff_origin(request)}/staff?e={event.slug}&t={token}"
+    url = staff_origin(request) + runners.staff_query(event.slug, token)
     badge = runners.medal_badge(runner.distance, load_profile(runner).category)
     return Response(vision.qr_svg(url, badge=badge), media_type="image/svg+xml")
 
