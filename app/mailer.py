@@ -48,6 +48,7 @@ Dùng số CCCD, hoặc số điện thoại đã đăng ký kèm ngày sinh.
 
 Hẹn gặp bạn ở vạch xuất phát!
 Ban tổ chức {su_kien}
+Phòng Công tác Sinh viên · Đoàn Thanh niên · Hội Sinh viên Trường Đại học Quốc tế - Đại học Quốc Gia Thành phố Hồ Chí Minh
 """
 
 
