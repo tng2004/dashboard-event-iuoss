@@ -58,10 +58,22 @@ async function api(path, options = {}) {
   if (accessCode) headers["X-Access-Code"] = encodeURIComponent(accessCode);
   if (session) headers["X-Runner-Session"] = session;
   let response;
-  try {
-    response = await fetch(path, { ...options, headers });
-  } catch {
-    throw new Error("Mất kết nối mạng, vui lòng thử lại.");
+  // máy chủ báo đông (503/429): tự chờ theo Retry-After rồi thử lại, giãn ngẫu nhiên để không dồn cùng lúc
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await fetch(path, { ...options, headers });
+    } catch {
+      if (attempt < 3) { await new Promise((r) => setTimeout(r, 1500 * attempt)); continue; }
+      throw new Error("Mất kết nối mạng, vui lòng thử lại.");
+    }
+    const busy = response.status === 503 || (response.status === 429 && !path.endsWith("/login"));
+    if (busy && attempt < 10) {
+      const wait = Math.min(Number(response.headers.get("Retry-After")) || 3, 20) + Math.random() * 2;
+      status(`Đang đông người truy cập, bạn đang xếp hàng. Tự thử lại sau ${Math.ceil(wait)} giây…`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      continue;
+    }
+    break;
   }
   if (response.ok) return response;
   let detail = "Có lỗi xảy ra, vui lòng thử lại.";

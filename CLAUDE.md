@@ -16,6 +16,7 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, MySQL 8 (test dùng SQLite), YuNet (t
 .\scripts\install-task.ps1                             # cài Task Scheduler "Album Server": chạy run-server.ps1 ẩn khi đăng nhập
 .\.venv\Scripts\python.exe -m pytest -q                # test
 .\.venv\Scripts\python.exe scripts\loadtest.py selfie.jpg --event <slug> --users 50
+.\.venv\Scripts\python.exe scriptsushtest.py --base http://127.0.0.1:8199 --levels 250 --no-static   # giờ cao điểm: N máy cùng đăng nhập Không gian Runner (chạy server thử ở cổng khác, nên chạy 4 bản song song vì 1 bản chỉ đẩy được ~130 req/s)
 ```
 
 Lệnh quản trị khác: `list-events`, `open-event`, `close-event`, `delete-event` (xoá dữ liệu, giữ ảnh gốc).
@@ -66,6 +67,8 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - `vision.py` chạy trong `ProcessPoolExecutor`: không import database, thư viện nặng chỉ nạp khi cần, hàm gửi sang tiến trình con phải pickle được. Giữ OpenCV và OCR ở 1 luồng.
 - `app/__init__.py` đặt `OPENBLAS_NUM_THREADS=1` trước khi numpy được import (nếu không, mỗi tiến trình tốn thêm khoảng 600 MB bộ nhớ trên máy này). Script mới dùng numpy phải import `app` trước.
 - Việc nhận diện nặng trong request phải đi qua `Gate` và process pool, không chạy trên event loop.
+- Giờ cao điểm: `limits.Lanes` phân luồng: `/api/site`, `/api/events`, `/api/events/<slug>/runner/...` tối đa `LANE_LIMIT` request cùng lúc, còn lại xếp hàng (503 + Retry-After khi quá `LANE_WAIT`/`LANE_QUEUE`, trình duyệt tự thử lại); quầy `/staff` và `/api/admin` không qua hàng đợi. Giữ `LANE_LIMIT` < 40 (threadpool) và `--limit-concurrency` cao (2000) trong `run-server.ps1`. Đo 30/11/2026: khoảng 400 req/s, 1000 máy cùng lúc xong trong ~17–25 s, 3000 máy vẫn thành công 100%.
+- Cấu hình đọc nhiều (sự kiện, điều khoản, công tắc, `/api/site`, `/api/events`) giữ trong `features.CACHE` `CONFIG_CACHE_TTL` giây; ghi qua `/api/admin` thì xoá ngay, sửa bằng CLI có hiệu lực sau tối đa TTL. Test đặt TTL = 0.
 
 **Dữ liệu**
 - Không có migration. `init_db()` chỉ `create_all`, nên thêm/sửa cột trên bảng đã có phải `ALTER TABLE` thủ công. Hỏi người dùng trước khi đổi schema.

@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     session_ttl: int = 600
     max_sessions: int = 3000
     trust_proxy: bool = True      # tin header CF-Connecting-IP khi kết nối đến từ localhost
+    # Phân luồng giờ cao điểm: request của VĐV (trang chủ, Không gian Runner) tối đa LANE_LIMIT cùng lúc,
+    # còn lại xếp hàng tối đa LANE_WAIT giây (hàng dài quá LANE_QUEUE thì báo bận ngay). Nhân viên quầy và
+    # trang quản trị đi luồng riêng, không phải chờ.
+    lane_limit: int = 24
+    lane_queue: int = 3000
+    lane_wait: float = 25
+    config_cache_ttl: float = 2   # giây giữ cấu hình sự kiện (sự kiện, điều khoản, công tắc) trong RAM
 
     # Nhận diện
     model_dir: Path = ROOT / "data" / "models"

@@ -25,7 +25,7 @@ from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
 from .config import settings
 from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
-from .limits import BodyLimit, Busy, Gate, RateLimiter, SessionStore
+from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore
 from .matcher import FaceIndex
 from .security import verify_code
 
@@ -106,6 +106,8 @@ def create_app() -> FastAPI:
     app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
     app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
     app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024))
+    app.add_middleware(Lanes, limit=settings.lane_limit, max_queue=settings.lane_queue, wait=settings.lane_wait,
+                       cache=features.CACHE)
 
     @app.middleware("http")
     async def admin_host_only(request: Request, call_next):
@@ -159,6 +161,9 @@ def create_app() -> FastAPI:
 
     @app.get("/api/site")
     def site():
+        return features.CACHE.get("site", _site)
+
+    def _site():
         """Trang chủ landing: sự kiện nào, và khối nào đang bật (ẩn/hiện bằng trang quản trị)."""
         values = None
         if settings.landing_event:
@@ -214,10 +219,14 @@ def throttle(limiter: RateLimiter, request: Request):
                             headers={"Retry-After": str(wait)})
 
 
+def _load_event(slug: str) -> Event | None:
+    with database.SessionLocal() as db:
+        return db.scalar(select(Event).where(Event.slug == slug, Event.is_active))
+
+
 def get_event(slug: str, request: Request) -> Event:
     """Lấy sự kiện đang mở và kiểm tra mã truy cập (nếu có)."""
-    with database.SessionLocal() as db:
-        event = db.scalar(select(Event).where(Event.slug == slug, Event.is_active))
+    event = features.CACHE.get(("event", slug), lambda: _load_event(slug))
     if not event:
         raise HTTPException(404, "Không tìm thấy sự kiện.")
     if event.access_code_hash:
@@ -259,6 +268,10 @@ api = APIRouter(prefix="/api")
 
 @api.get("/events")
 def list_events():
+    return features.CACHE.get("events", _list_events)
+
+
+def _list_events():
     with database.SessionLocal() as db:
         counts = dict(db.execute(select(Photo.event_id, func.count()).where(Photo.status == "done")
                                  .group_by(Photo.event_id)).all())
@@ -366,8 +379,10 @@ def _time(value):
 
 
 def load_settings(event: Event) -> EventSettings:
-    with database.SessionLocal() as db:
-        return db.get(EventSettings, event.id) or EventSettings(event_id=event.id)
+    def load():
+        with database.SessionLocal() as db:
+            return db.get(EventSettings, event.id) or EventSettings(event_id=event.id)
+    return features.CACHE.get(("settings", event.id), load)
 
 
 def terms_accepted(runner: Runner, conf: EventSettings) -> bool:
@@ -391,7 +406,11 @@ def load_proxy(runner: Runner) -> dict | None:
 
 def runner_json(event: Event, runner: Runner):
     conf = load_settings(event)
-    profile = load_profile(runner)
+    with database.SessionLocal() as db:   # một lần lấy kết nối cho cả hồ sơ và người nhận thay
+        profile = db.get(RunnerProfile, runner.id) or RunnerProfile(runner_id=runner.id, event_id=runner.event_id)
+        proxy = db.get(RunnerProxy, runner.id)
+    proxy = ({"name": proxy.name, "phone": proxy.phone, "id_last4": proxy.id_last4,
+              "declared_at": _time(proxy.declared_at)} if proxy else None)
     flags = features.load(event.id)
     certificate = (f"/api/events/{event.slug}/certificates/{runner.certificate_token}"
                    if runner.certificate_token and flags["certificate"] else None)
@@ -401,7 +420,7 @@ def runner_json(event: Event, runner: Runner):
             "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
             "pickup_enabled": features.pickup_ready(event.id, conf),
             "shirt_received_at": _time(runner.shirt_received_at), "proxy_name": profile.proxy_name,
-            "checked_in_at": _time(profile.checked_in_at), "features": flags, "proxy": load_proxy(runner)}
+            "checked_in_at": _time(profile.checked_in_at), "features": flags, "proxy": proxy}
 
 
 def get_runner(request: Request, event: Event = Depends(get_event),

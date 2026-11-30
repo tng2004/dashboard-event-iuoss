@@ -22,6 +22,7 @@ os.environ["SECRET_KEY"] = "khoa-chi-dung-cho-test"
 os.environ["UPLOAD_DIR"] = str(TMP / "uploads")
 os.environ["CERT_DIR"] = str(TMP / "certs")
 os.environ["WORKERS"] = "1"
+os.environ["CONFIG_CACHE_TTL"] = "0"   # test gọi thẳng hàm sửa cấu hình (không qua trang quản trị)
 # không để cấu hình của máy chủ thật trong .env ảnh hưởng tới test
 os.environ["LANDING_EVENT"] = ""
 os.environ["ADMIN_HOST"] = ""
@@ -943,3 +944,53 @@ def test_waiver_and_smtp_admin_only(client, monkeypatch):
     # dọn để test khác (dùng cấu hình .env) không bị ảnh hưởng
     with database.SessionLocal.begin() as db:
         db.query(AppSetting).delete()
+
+
+def test_rush_cache_and_lanes():
+    """Giờ cao điểm: cấu hình giữ trong RAM vài giây; VĐV xếp hàng theo luồng riêng, quầy và quản trị không chờ."""
+    import asyncio
+
+    from app.limits import Lanes, TTLCache
+    calls = []
+    cache = TTLCache(60)
+    assert cache.get("k", lambda: calls.append(1) or "v") == "v" and cache.get("k", lambda: calls.append(1)) == "v"
+    assert calls == [1]
+    cache.clear()
+    assert cache.get("k", lambda: "moi") == "moi"
+    assert TTLCache(0).get("k", lambda: 1) == 1 and TTLCache(0).get("k", lambda: 2) == 2
+
+    gated = Lanes.gated
+    assert gated("/api/site") and gated("/api/events") and gated("/api/events/x/runner/me")
+    assert not gated("/api/events/x/staff/runner") and not gated("/api/admin/events") and not gated("/static/a.css")
+
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def app(scope, receive, send):
+            started.set()
+            await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        lanes = Lanes(app, limit=1, max_queue=0, wait=1, cache=cache)
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def receive():
+            return {"type": "http.request"}
+
+        first = asyncio.create_task(lanes({"type": "http", "path": "/api/site", "method": "GET"}, receive, send))
+        await started.wait()
+        busy = []
+        await lanes({"type": "http", "path": "/api/events", "method": "GET"}, receive, lambda m: busy.append(m) or asyncio.sleep(0))
+        assert busy[0]["status"] == 503   # luồng VĐV đầy, hàng đợi 0: báo bận
+        # quầy nhân viên không qua hàng đợi
+        staff = asyncio.create_task(lanes({"type": "http", "path": "/api/events/x/staff/stats", "method": "GET"}, receive, send))
+        release.set()
+        await asyncio.gather(first, staff)
+        assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [200, 200]
+
+    asyncio.run(scenario())

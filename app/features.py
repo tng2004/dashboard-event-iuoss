@@ -7,6 +7,7 @@ from sqlalchemy import select
 from . import db as database
 from .config import settings
 from .db import EventOption
+from .limits import TTLCache
 
 # mã -> (tên, mô tả, nhóm). Mặc định mọi thứ đều bật.
 FEATURES = {
@@ -20,7 +21,15 @@ FEATURES = {
 PREFIX = "feature."
 
 
+# Bộ nhớ đệm cấu hình dùng chung (sự kiện, điều khoản, công tắc); trang quản trị ghi thì xoá (limits.Lanes).
+CACHE = TTLCache(settings.config_cache_ttl)
+
+
 def load(event_id: int) -> dict[str, bool]:
+    return dict(CACHE.get(("features", event_id), lambda: _load(event_id)))
+
+
+def _load(event_id: int) -> dict[str, bool]:
     with database.SessionLocal() as db:
         rows = db.scalars(select(EventOption).where(EventOption.event_id == event_id,
                                                     EventOption.key.like(PREFIX + "%"))).all()
@@ -64,9 +73,12 @@ PICKUP_KEY = "pickup.open"
 
 def pickup_open(event_id: int, legacy: bool = False) -> bool:
     """Công tắc trên trang quản trị. Chưa bật/tắt lần nào thì theo cách cũ (đã đặt mã nhân viên = mở)."""
-    with database.SessionLocal() as db:
-        row = db.get(EventOption, (event_id, PICKUP_KEY))
-    return legacy if row is None else row.value == "1"
+    def read():
+        with database.SessionLocal() as db:
+            row = db.get(EventOption, (event_id, PICKUP_KEY))
+        return None if row is None else row.value == "1"
+    value = CACHE.get(("pickup", event_id), read)
+    return legacy if value is None else value
 
 
 def pickup_ready(event_id: int, conf=None) -> bool:
@@ -77,3 +89,4 @@ def pickup_ready(event_id: int, conf=None) -> bool:
 def set_pickup_open(event_id: int, on: bool) -> None:
     with database.SessionLocal.begin() as db:
         db.merge(EventOption(event_id=event_id, key=PICKUP_KEY, value="1" if on else "0"))
+    CACHE.clear()

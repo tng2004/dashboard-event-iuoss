@@ -31,7 +31,7 @@ class Gate:
         try:
             await asyncio.wait_for(self._sem.acquire(), self.timeout)
         except TimeoutError:
-            raise Busy(10) from None
+            raise Busy(10 if self.timeout > 30 else 3) from None
         finally:
             self.waiting -= 1
 
@@ -142,3 +142,73 @@ class BodyLimit:
             return await receive()
 
         await self.app(scope, replay, send)
+
+
+class TTLCache:
+    """Giữ kết quả đọc cấu hình trong RAM vài giây: giờ cao điểm hàng nghìn request đọc cùng một cấu hình.
+    Sửa trên trang quản trị thì xoá ngay (Lanes); sửa bằng CLI thì có hiệu lực sau tối đa `ttl` giây."""
+
+    def __init__(self, ttl: float):
+        self.ttl = ttl
+        self._items: dict = {}
+        self._lock = threading.Lock()
+
+    def get(self, key, load):
+        if self.ttl <= 0:
+            return load()
+        now = time.monotonic()
+        with self._lock:
+            item = self._items.get(key)
+        if item and item[0] > now:
+            return item[1]
+        value = load()
+        with self._lock:
+            if len(self._items) > 1000:
+                self._items.clear()
+            self._items[key] = (now + self.ttl, value)
+        return value
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+class Lanes:
+    """Phân luồng request (ASGI middleware).
+
+    - Luồng VĐV: /api/site, /api/events và /api/events/<slug>/runner/... tối đa `limit` request chạy cùng lúc,
+      còn lại xếp hàng theo thứ tự tối đa `wait` giây; hàng quá `max_queue` hoặc chờ quá lâu thì trả 503 kèm
+      Retry-After (trình duyệt tự thử lại và báo "đang xếp hàng").
+    - Luồng ưu tiên: nhân viên quầy (/staff), trang quản trị, trang HTML, file tĩnh: không qua hàng đợi.
+    Giữ `limit` nhỏ hơn số luồng của threadpool (40) để quầy và quản trị luôn còn luồng chạy.
+    Request ghi (POST/PUT/DELETE) vào /api/admin xoá bộ nhớ đệm cấu hình để thay đổi có hiệu lực ngay.
+    """
+
+    def __init__(self, app, limit: int, max_queue: int, wait: float, cache: TTLCache | None = None):
+        self.app, self.cache = app, cache
+        self.gate = Gate(limit, max_queue, wait)
+
+    @staticmethod
+    def gated(path: str) -> bool:
+        if path in ("/api/site", "/api/events"):
+            return True
+        return path.startswith("/api/events/") and "/runner" in path and "/staff" not in path
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if self.cache and scope.get("method") not in ("GET", "HEAD") and path.startswith("/api/admin"):
+            self.cache.clear()
+        if not self.gated(path):
+            return await self.app(scope, receive, send)
+        try:
+            await self.gate.__aenter__()
+        except Busy as exc:
+            response = JSONResponse({"detail": "Đang đông người truy cập, bạn đang được xếp hàng. Vui lòng chờ giây lát."},
+                                    status_code=503, headers={"Retry-After": str(exc.retry_after)})
+            return await response(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            await self.gate.__aexit__()
