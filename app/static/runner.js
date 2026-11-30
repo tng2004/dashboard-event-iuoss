@@ -106,6 +106,7 @@ async function renderTerms(runner) {
 /* Thẻ VĐV: mã QR dùng cho cả nhận racekit lẫn check-in, nên vẫn hiện sau khi đã nhận đồ. */
 async function renderQr(runner) {
   $("qr-box").hidden = !runner.pickup_enabled;
+  $("qr-wait").hidden = runner.pickup_enabled;
   const received = Boolean(runner.shirt_received_at);
   $("state-received").hidden = !received;
   $("state-received").textContent = received
