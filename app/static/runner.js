@@ -208,7 +208,7 @@ async function render(runner) {
   const medal = cat.includes("huy chương") && !cat.includes("không huy chương");
   $("p-medal").hidden = !cat.includes("huy chương");
   $("p-medal").className = `pass-medal ${medal ? "yes" : "no"}`;
-  $("p-medal").textContent = medal ? `Có huy chương ${runner.distance || ""}`.trim() : "Không có huy chương";
+  $("p-medal").textContent = medal ? "Có huy chương" : "Không có huy chương";
   $("p-bib").textContent = runner.bib;
   $("p-bib-name").textContent = runner.bib_name || "—";
   $("p-distance").textContent = runner.distance || "—";

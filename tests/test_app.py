@@ -448,11 +448,11 @@ def test_terms_qr_and_shirt_pickup(client):
     assert not has_medal("") and qr_caption("501", "Không huy chương") == "BIB 501 - KHONG HUY CHUONG"
     from app.runners import medal_badge
     from app.vision import qr_png, qr_svg, read_qr
-    assert (medal_badge("6 km", "SV · Có huy chương"), medal_badge("3 km", "SV · Không huy chương")) == ("6K", "")
-    medal_png = qr_png(link, caption="BIB 501 - CO HUY CHUONG", badge="6K")   # hình huy chương giữa mã vẫn quét được
+    assert (medal_badge("6 km", "SV · Có huy chương"), medal_badge("3 km", "SV · Không huy chương")) == ("HC", "")
+    medal_png = qr_png(link, caption="BIB 501 - CO HUY CHUONG", badge="HC")   # hình huy chương giữa mã vẫn quét được
     small = cv2.resize(cv2.imdecode(np.frombuffer(medal_png, np.uint8), 1), (220, 236))
     assert read_qr(cv2.imencode(".jpg", small)[1].tobytes()) == link
-    assert ">6K</text>" in qr_svg(link, badge="6K") and "<text" not in qr_svg(link)
+    assert qr_svg(link, badge="HC").count("<path") == 4 and qr_svg(link).count("<path") == 1
     with database.SessionLocal.begin() as db:
         for p, bib in db.execute(select(RunnerProfile, Runner.bib).join(Runner, Runner.id == RunnerProfile.runner_id)):
             p.category = "Sinh viên · Có huy chương" if bib == "501" else "Sinh viên · Không huy chương"

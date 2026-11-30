@@ -295,7 +295,7 @@ def send_sample(to: str, subject: str, body: str) -> None:
         msg["Reply-To"] = conf["reply_to"]
     msg.set_content(text)
     from .vision import qr_png
-    attach_pass(msg, values, text, qr_png("MA QR MAU - HCMIU Run 2026", caption="BIB 3001 (MAU)", badge="3K"))
+    attach_pass(msg, values, text, qr_png("MA QR MAU - HCMIU Run 2026", caption="BIB 3001 (MAU)", badge="HC"))
     server = _connect(conf)
     try:
         server.send_message(msg)

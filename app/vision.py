@@ -212,7 +212,22 @@ def _qr_matrix(text: str, badge: str = ""):
 
 # Hình huy chương giữa mã QR: chiếm ~22% bề rộng phần mã (~5% diện tích, mức H chịu được ~30%).
 BADGE_RATIO = 0.22
-GOLD, GOLD_DARK, RIBBON_A, RIBBON_B, BADGE_INK = "#f2c230", "#b8860b", "#1d1896", "#d6f56b", "#14106b"
+GOLD, GOLD_DARK, RIBBON_A, RIBBON_B, STAR = "#f2c230", "#b8860b", "#1d1896", "#d6f56b", "#fff6d6"
+
+
+def _star_points(cx: float, cy: float, r: float) -> list[tuple[float, float]]:
+    """Ngôi sao 5 cánh giữa mề đay (không ghi cự ly: chỉ báo có huy chương)."""
+    import math
+    pts = []
+    for i in range(10):
+        rad = r if i % 2 == 0 else r * .45
+        a = -math.pi / 2 + i * math.pi / 5
+        pts.append((cx + rad * math.cos(a), cy + rad * math.sin(a)))
+    return pts
+
+
+def _star_path(cx: float, cy: float, r: float) -> str:
+    return "M" + "L".join(f"{x:.1f},{y:.1f}" for x, y in _star_points(cx, cy, r)) + "Z"
 
 
 def _bgr(color: str) -> tuple[int, int, int]:
@@ -221,7 +236,7 @@ def _bgr(color: str) -> tuple[int, int, int]:
 
 def qr_svg(text: str, module: int = 8, quiet: int = 4, badge: str = "") -> str:
     """Mã QR dạng SVG, dùng bộ mã hoá có sẵn của OpenCV (không cần thêm thư viện).
-    badge: chữ ngắn trên hình huy chương giữa mã (vd. "6K"); trống là mã trơn."""
+    badge: khác rỗng thì giữa mã có hình huy chương (mề đay vàng có ngôi sao); trống là mã trơn."""
     matrix = _qr_matrix(text, badge)
     size = (matrix.shape[0] + 2 * quiet) * module
     path = "".join(f"M{(x + quiet) * module},{(y + quiet) * module}h{module}v{module}h-{module}z"
@@ -239,9 +254,8 @@ def qr_svg(text: str, module: int = 8, quiet: int = 4, badge: str = "") -> str:
                  f'l{b * .12:.1f},{b * .1:.1f}z" fill="{RIBBON_B}"/>'
                  f'<circle cx="{c:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{GOLD}" stroke="{GOLD_DARK}" '
                  f'stroke-width="{b * .045:.1f}"/>'
-                 f'<text x="{c:.1f}" y="{cy:.1f}" dy=".35em" text-anchor="middle" fill="{BADGE_INK}" '
-                 f'font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="{r * .82:.1f}">'
-                 f'{badge}</text></g>')
+                 f'<path d="{_star_path(c, cy, r * .55)}" fill="{STAR}" stroke="{GOLD_DARK}" '
+                 f'stroke-width="{b * .02:.1f}" stroke-linejoin="round"/></g>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" width="{size}" height="{size}" '
             f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/>'
             f'<path fill="#000" d="{path}"/>{medal}</svg>')
@@ -269,18 +283,14 @@ def _draw_medal(img, badge: str, qr_width: int) -> None:
     cy, r = y0 + int(b * .62), int(b * .3)
     cv2.circle(img, (c, cy), r, _bgr(GOLD), -1, cv2.LINE_AA)
     cv2.circle(img, (c, cy), r, _bgr(GOLD_DARK), max(2, int(b * .045)), cv2.LINE_AA)
-    scale, thick = r / 22, max(2, int(r / 11))
-    (tw, th), _ = cv2.getTextSize(badge, cv2.FONT_HERSHEY_DUPLEX, scale, thick)
-    while tw > r * 1.4 and scale > .3:
-        scale *= .9
-        (tw, th), _ = cv2.getTextSize(badge, cv2.FONT_HERSHEY_DUPLEX, scale, thick)
-    cv2.putText(img, badge, (c - tw // 2, cy + th // 2), cv2.FONT_HERSHEY_DUPLEX, scale, _bgr(BADGE_INK), thick,
-                cv2.LINE_AA)
+    star = np.array(_star_points(c, cy, r * .55), np.int32)
+    cv2.fillPoly(img, [star], _bgr(STAR), cv2.LINE_AA)
+    cv2.polylines(img, [star], True, _bgr(GOLD_DARK), max(1, int(b * .02)), cv2.LINE_AA)
 
 
 def qr_png(text: str, size: int = 640, caption: str = "", badge: str = "") -> bytes:
     """Mã QR dạng PNG (đính kèm email, tải về). caption: dòng chữ ASCII ngắn dưới mã (vd. "BIB 3001").
-    badge: chữ trên hình huy chương giữa mã (vd. "6K"), trống là mã trơn."""
+    badge: khác rỗng thì giữa mã có hình huy chương, trống là mã trơn."""
     matrix = _qr_matrix(text, badge)                          # 0 = ô đen, đã có lề 2 ô
     matrix = np.pad(matrix, 2, constant_values=255)           # thêm lề cho đủ 4 ô
     module = max(1, size // matrix.shape[0])
