@@ -84,13 +84,22 @@ function setPressed(buttons, active) {
 }
 
 /* ---------- đếm ngược ---------- */
+/* Đổi số thì số mới hiện dịu (mờ rồi rõ), không nhảy giật. */
+function setDigit(id, value) {
+  const node = $(id);
+  if (node.textContent === value) return;
+  node.textContent = value;
+  node.classList.remove("tick");
+  void node.offsetWidth;   // chạy lại hiệu ứng
+  node.classList.add("tick");
+}
 function tick() {
   const left = Math.max(0, RACE_START - Date.now());
   const pad = (n) => String(n).padStart(2, "0");
-  $("cd-d").textContent = pad(Math.floor(left / 86400000));
-  $("cd-h").textContent = pad(Math.floor(left / 3600000) % 24);
-  $("cd-m").textContent = pad(Math.floor(left / 60000) % 60);
-  $("cd-s").textContent = pad(Math.floor(left / 1000) % 60);
+  setDigit("cd-d", pad(Math.floor(left / 86400000)));
+  setDigit("cd-h", pad(Math.floor(left / 3600000) % 24));
+  setDigit("cd-m", pad(Math.floor(left / 60000) % 60));
+  setDigit("cd-s", pad(Math.floor(left / 1000) % 60));
   $("digits").hidden = left === 0;
   $("cd-done").hidden = left > 0;
 }
@@ -468,3 +477,50 @@ $("rl-form").onsubmit = (e) => {
 };
 
 run(start);
+
+/* ---------- Hiệu ứng động nhẹ (tắt hết khi máy bật "Giảm chuyển động") ---------- */
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Thanh tiến độ cuộn mảnh ở mép trên. */
+let progressFrame = 0;
+function syncProgress() {
+  progressFrame = 0;
+  const max = document.documentElement.scrollHeight - window.innerHeight;
+  $("progress").style.transform = `scaleX(${max > 0 ? Math.min(1, window.scrollY / max) : 0})`;
+}
+window.addEventListener("scroll", () => { progressFrame ||= requestAnimationFrame(syncProgress); }, { passive: true });
+syncProgress();
+
+/* Trình duyệt chưa có hiệu ứng theo cuộn (animation-timeline): hiện dần các khối khi cuộn tới. */
+if (!calm && !CSS.supports("animation-timeline: view()") && "IntersectionObserver" in window) {
+  document.documentElement.classList.add("rv-io");
+  const seen = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.add("seen");
+      seen.unobserve(entry.target);
+    }
+  }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+  document.querySelectorAll(".rv").forEach((node) => seen.observe(node));
+}
+
+/* Chuột di trên màn hình đầu: logo, tên giải và nền lệch rất nhẹ theo, tạo chiều sâu (chỉ máy có chuột). */
+if (!calm && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+  let frame = 0;
+  let px = 0;
+  let py = 0;
+  cover.addEventListener("pointermove", (e) => {
+    const box = cover.getBoundingClientRect();
+    px = (e.clientX - box.left) / box.width - 0.5;
+    py = (e.clientY - box.top) / box.height - 0.5;
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      cover.style.setProperty("--px", px.toFixed(3));
+      cover.style.setProperty("--py", py.toFixed(3));
+    });
+  });
+  cover.addEventListener("pointerleave", () => {
+    cover.style.setProperty("--px", "0");
+    cover.style.setProperty("--py", "0");
+  });
+}
