@@ -263,6 +263,16 @@ def overview(request: Request, _admin: AdminUser = Depends(get_admin)):
                        "public_url": settings.public_url.rstrip("/") or None}}
 
 
+@router.get("/visits")
+def visits(request: Request, days: int = 14, _admin: AdminUser = Depends(get_admin)):
+    """Bộ đếm lượt truy cập (app/visits.py): theo ngày, và số VĐV đã vào Không gian Runner theo sự kiện."""
+    report = request.app.state.visits.report(max(1, min(days, 90)))
+    with database.SessionLocal() as db:
+        slugs = dict(db.execute(select(Event.id, Event.slug)).all())
+    report["runners_ever"] = {slugs[k]: v for k, v in report["runners_ever"].items() if k in slugs}
+    return report
+
+
 @router.get("/events/{slug}/breakdown")
 def breakdown(event: Event = Depends(admin_event)):
     """Số VĐV và số áo đã phát theo cự ly, theo size; 10 lượt phát áo gần nhất."""

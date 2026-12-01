@@ -14,6 +14,9 @@ Stack: Python 3.12, FastAPI, SQLAlchemy 2, MySQL 8 (test dùng SQLite), YuNet (t
 .\.venv\Scripts\python.exe manage.py index <slug> [--watch] [--jobs N] [--retry-errors] [--reindex]
 .\scripts\run-server.ps1                               # http://127.0.0.1:8100, tự khởi động lại
 .\scripts\install-task.ps1                             # cài Task Scheduler "Album Server": chạy run-server.ps1 ẩn khi đăng nhập
+.\deploy.bat [-SkipTests]                              # chạy test, khởi động lại server êm (dataestart.request), chờ /health; nhật ký logs\deploy.log
+.\deploy.bat -AutoOn | -AutoOff                        # tác vụ "Album Auto Deploy" mỗi 2 phút: commit mới (sạch, có origin thì kéo về) -> deploy; server tắt hẳn -> bật lại
+.\.venv\Scripts\python.exe manage.py visits [--days N]   # bộ đếm lượt truy cập theo ngày
 .\.venv\Scripts\python.exe -m pytest -q                # test
 .\.venv\Scripts\python.exe scripts\loadtest.py selfie.jpg --event <slug> --users 50
 .\.venv\Scripts\python.exe scripts
@@ -59,6 +62,8 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
 | `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
 | `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường và sơ đồ theo cự ly viết thẳng trong `COURSES` (lịch nhận Race Kit chỉ ở nội dung mẫu email, không lặp trên thẻ pass). Có mã QR nhận đồ (nhúng `cid:` + đính kèm PNG `QR-BIB-<bib>.png`), quy tắc ngầm: nhận Race Kit / check-in (quầy và dashboard) thì tự ghi nhận VĐV đã xác nhận đơn miễn trừ (`accept_terms_at_desk`, có nhật ký) |
+| `app/visits.py` | Bộ đếm lượt truy cập: lượt xem trang (`/`, `/runner`, `/staff`, `/admin`), người truy cập/ngày (HMAC của ngày + IP + User-Agent, chỉ giữ trong ngày), VĐV vào Không gian Runner (đếm ở `get_runner` và đăng nhập). Trong RAM, lưu `VISITS_FILE` mỗi 30 giây và khi tắt; lần đầu tính sẵn VĐV đã xác nhận miễn trừ trên web hoặc khai báo người nhận thay. Xem ở Tổng quan dashboard (`/api/admin/visits`) |
+| `scripts/deploy.ps1`, `scripts/auto-deploy.ps1` | Deploy tại chỗ (server chạy thẳng từ thư mục này): test → khởi động lại êm qua `RESTART_FLAG` → kiểm tra `/health`; commit đã deploy ở `data/deploy-state.json`. Auto deploy chỉ chạy khi cây làm việc sạch, commit hỏng thì không thử lại |
 | `manage.py` | CLI quản trị |
 
 ## Ràng buộc cần giữ

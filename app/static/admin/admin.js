@@ -297,7 +297,8 @@ async function loadOverview(quiet = false) {
   setBar("st-certs-bar", e.certificates, e.runners);
   $("st-certs-sub").textContent = `${pct(e.certificates, e.runners)}% VĐV`;
 
-  const b = await api(evPath("/breakdown"));
+  const [b, v] = await Promise.all([api(evPath("/breakdown")), api("/visits?days=14")]);
+  renderVisits(v, e);
   const emptyRow = (cols, text) => el("tr", {}, el("td", { class: "empty-row", colspan: cols, text }));
   $("ov-dist").replaceChildren(...(b.distances.length ? b.distances.map((d) => {
     const bar = el("div", { class: "bar lime" }, el("i"));
@@ -319,6 +320,24 @@ async function loadOverview(quiet = false) {
     el("span", {}, el("b", { text: r.bib }), " · ", r.full_name),
     el("time", { text: when(r.at).slice(5) })))
     : [el("li", { class: "muted", text: "Chưa phát áo cho ai." })]));
+}
+
+/* Bộ đếm lượt truy cập: "người truy cập" là số thiết bị khác nhau mở trang chủ / trang VĐV trong ngày. */
+function renderVisits(v, e) {
+  const today = v.days[0] || { visitors: 0, views: 0, pages: {}, runners: 0 };
+  $("st-visitors").textContent = n(today.visitors);
+  const pages = Object.entries(today.pages).sort((x, y) => y[1] - x[1])
+    .map(([k, c]) => `${v.labels[k] || k} ${n(c)}`).join(" · ");
+  $("st-visitors-sub").textContent = `${n(today.views)} lượt xem${pages ? ` (${pages})` : ""} · ${n(today.runners)} VĐV vào Runner`;
+  const ever = v.runners_ever[e.slug] || 0;
+  $("st-runner-ever").textContent = n(ever);
+  setBar("st-runner-ever-bar", ever, e.runners);
+  $("st-runner-ever-sub").textContent = `${pct(ever, e.runners)}% VĐV`;
+  $("ov-visits-since").textContent = `đếm từ ${v.since.split("-").reverse().join("/")}`;
+  $("ov-visits").replaceChildren(...v.days.map((d) => el("tr", {},
+    el("td", { class: "strong", text: d.date.split("-").reverse().slice(0, 2).join("/") }),
+    el("td", { class: "num", text: n(d.visitors) }), el("td", { class: "num", text: n(d.views) }),
+    el("td", { class: "num", text: n(d.runners) }), el("td", { class: "num", text: n(d.logins) }))));
 }
 
 /* ---------- Phát áo ---------- */

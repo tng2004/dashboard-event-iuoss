@@ -257,6 +257,22 @@ def list_admins(_args):
             print(f"{a.username:24} {'hoạt động' if a.is_active else 'đã khoá  '}  {last}  {a.full_name}")
 
 
+def show_visits(args):
+    from sqlalchemy import select
+    from app.db import Event, SessionLocal
+    from app.visits import read_file
+
+    report = read_file(settings.visits_file).report(args.days)
+    with SessionLocal() as db:
+        slugs = dict(db.execute(select(Event.id, Event.slug)).all())
+    print(f"Đếm từ {report['since']} (file {settings.visits_file}, cập nhật mỗi {settings.visits_save_every:g} giây)")
+    print(f"{'Ngày':12}{'Người truy cập':>16}{'Lượt xem':>10}{'VĐV vào Runner':>16}{'Đăng nhập':>11}")
+    for d in report["days"]:
+        print(f"{d['date']:12}{d['visitors']:>16}{d['views']:>10}{d['runners']:>16}{d['logins']:>11}")
+    for event_id, count in report["runners_ever"].items():
+        print(f"VĐV đã từng vào Không gian Runner ({slugs.get(event_id, event_id)}): {count}")
+
+
 def list_events(_args):
     from sqlalchemy import func, select
     from app.db import Bib, Event, Face, Photo, SessionLocal
@@ -397,6 +413,10 @@ def main():
     p.set_defaults(func=assign_certs)
 
     sub.add_parser("list-events", help="xem các sự kiện").set_defaults(func=list_events)
+
+    p = sub.add_parser("visits", help="xem bộ đếm lượt truy cập theo ngày")
+    p.add_argument("--days", type=int, default=14)
+    p.set_defaults(func=show_visits)
 
     p = sub.add_parser("add-admin", help="tạo tài khoản /admin hoặc đặt lại mật khẩu (nhập ẩn)")
     p.add_argument("username")

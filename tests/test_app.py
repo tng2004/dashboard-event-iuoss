@@ -21,6 +21,8 @@ os.environ["MEDIA_DIR"] = str(TMP / "media")
 os.environ["SECRET_KEY"] = "khoa-chi-dung-cho-test"
 os.environ["UPLOAD_DIR"] = str(TMP / "uploads")
 os.environ["CERT_DIR"] = str(TMP / "certs")
+os.environ["VISITS_FILE"] = str(TMP / "visits.json")
+os.environ["RESTART_FLAG"] = str(TMP / "restart.request")
 os.environ["WORKERS"] = "1"
 os.environ["CONFIG_CACHE_TTL"] = "0"   # test gọi thẳng hàm sửa cấu hình (không qua trang quản trị)
 # không để cấu hình của máy chủ thật trong .env ảnh hưởng tới test
@@ -785,6 +787,12 @@ def test_feature_toggles_and_permissions(client):
     runner = {"X-Runner-Session": client.post("/api/events/flags/runner/login",
                                               json={"id_number": "001203000901"}).json()["session"]}
     assert client.get("/api/events/flags/runner/me", headers=runner).json()["features"]["certificate"] is False
+    # bộ đếm: đăng nhập + gọi API bằng phiên = 1 VĐV, 1 lượt đăng nhập; mở trang chủ được đếm
+    client.get("/", headers={"User-Agent": "Mozilla/5.0 (iPhone)"})
+    client.get("/", headers={"User-Agent": "Mozilla/5.0 (iPhone)"})
+    seen = client.get(f"{api}/visits", headers=boss).json()
+    assert seen["runners_ever"]["flags"] == 1 and seen["days"][0]["logins"] >= 1
+    assert seen["days"][0]["pages"]["home"] >= 2 and seen["days"][0]["visitors"] >= 1
     upload = client.post("/api/events/flags/runner/photo", headers=runner,
                          files={"file": ("x.jpg", vision.to_jpeg(bib_image()))})
     assert upload.status_code == 403 and "tạm đóng" in upload.json()["detail"]
@@ -1023,3 +1031,30 @@ def test_name_like_ignores_extra_spaces():
     from app import runners
     assert runners.name_like("  Đỗ Quang   Long ") == "%Đỗ%Quang%Long%"
     assert runners.name_like("50%_a") == "%50\%\_a%"
+
+
+def test_visits_counter(tmp_path):
+    from app.visits import Visits
+    v = Visits(tmp_path / "v.json", "khoa")
+    ua = "Mozilla/5.0 (Android)"
+    for _ in range(3):
+        v.page("/", "1.1.1.1", ua)
+    v.page("/runner", "2.2.2.2", ua)
+    v.page("/staff", "3.3.3.3", ua)                 # trang quầy: có lượt xem, không tính người truy cập
+    v.page("/", "4.4.4.4", "Googlebot/2.1")         # bot: bỏ qua
+    v.page("/khac", "5.5.5.5", ua)                  # trang không theo dõi
+    v.runner(7, 100, login=True)
+    v.runner(7, 100)
+    v.runner(7, 101)
+    day = v.report(1)["days"][0]
+    assert day["pages"] == {"home": 3, "runner": 1, "staff": 1}
+    assert day["visitors"] == 2 and day["runners"] == 2 and day["logins"] == 1
+    v.save()
+    text = (tmp_path / "v.json").read_text(encoding="utf-8")
+    assert "1.1.1.1" not in text and "Android" not in text   # không lưu IP / User-Agent
+    again = Visits(tmp_path / "v.json", "khoa")             # khởi động lại: không đếm trùng trong ngày
+    again.page("/", "1.1.1.1", ua)
+    again.runner(7, 101)
+    day = again.report(1)["days"][0]
+    assert day["visitors"] == 2 and day["runners"] == 2 and day["pages"]["home"] == 4
+    assert again.report(1)["runners_ever"] == {7: 2}

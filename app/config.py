@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     lane_queue: int = 3000
     lane_wait: float = 25
     config_cache_ttl: float = 2   # giây giữ cấu hình sự kiện (sự kiện, điều khoản, công tắc) trong RAM
+    # Bộ đếm lượt truy cập (app/visits.py): đếm trong RAM, lưu ra file này mỗi VISITS_SAVE_EVERY giây.
+    # Chạy server thử (rushtest) ở cổng khác thì đặt file khác để không lẫn số liệu thật.
+    visits_file: Path = ROOT / "data" / "visits.json"
+    visits_save_every: float = 30
+    # scripts/deploy.ps1 tạo file này để server tự dừng êm (xử lý nốt request, lưu bộ đếm);
+    # run-server.ps1 khởi động lại với code mới. Server thử ở cổng khác nên đặt file khác.
+    restart_flag: Path = ROOT / "data" / "restart.request"
 
     # Nhận diện
     model_dir: Path = ROOT / "data" / "models"

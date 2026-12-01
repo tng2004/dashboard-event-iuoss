@@ -4,6 +4,7 @@ import asyncio
 import logging
 import secrets
 import re
+import signal
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
@@ -24,10 +25,11 @@ from sqlalchemy.exc import IntegrityError
 from . import db as database
 from . import admin, face_models, features, permissions, runners, vision
 from .config import settings
-from .db import AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
+from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore
 from .matcher import FaceIndex
 from .security import verify_code
+from .visits import PAGES, Visits
 
 log = logging.getLogger("album")
 STATIC = Path(__file__).parent / "static"
@@ -90,7 +92,15 @@ def create_app() -> FastAPI:
         # nạp sẵn mô hình để người dùng đầu tiên không phải chờ
         loop = asyncio.get_running_loop()
         await asyncio.gather(*(loop.run_in_executor(state.pool, vision.warm_up) for _ in range(settings.workers)))
+        if not state.visits.loaded:
+            await run_in_threadpool(seed_visits, state.visits)
+        settings.restart_flag.unlink(missing_ok=True)   # yêu cầu cũ (vd. server đã bị tắt hẳn) không còn tác dụng
+        saver = asyncio.create_task(save_visits_forever(state.visits))
+        watcher = asyncio.create_task(watch_restart_flag())
         yield
+        watcher.cancel()
+        saver.cancel()
+        await run_in_threadpool(state.visits.save)
         state.pool.shutdown(cancel_futures=True)
 
     app = FastAPI(title="Album sự kiện", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -105,6 +115,7 @@ def create_app() -> FastAPI:
     app.state.scan_limit = RateLimiter(240)   # khung hình camera gửi lên đọc QR, theo phiên quầy
     app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
     app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
+    app.state.visits = Visits(settings.visits_file, settings.secret_key)
     app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024))
     app.add_middleware(Lanes, limit=settings.lane_limit, max_queue=settings.lane_queue, wait=settings.lane_wait,
                        cache=features.CACHE)
@@ -139,6 +150,15 @@ def create_app() -> FastAPI:
         elif request.url.path.startswith("/static/admin/"):
             # trang quản trị đổi thường xuyên: không để Cloudflare/trình duyệt giữ bản cũ hàng giờ
             response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.middleware("http")
+    async def count_visits(request: Request, call_next):
+        """Đếm lượt mở trang (chỉ các trang trong visits.PAGES, GET trả 200)."""
+        response = await call_next(request)
+        if request.method == "GET" and response.status_code == 200 and request.url.path in PAGES:
+            request.app.state.visits.page(request.url.path, client_ip(request),
+                                          request.headers.get("user-agent", ""))
         return response
 
     @app.exception_handler(Busy)
@@ -196,6 +216,45 @@ def create_app() -> FastAPI:
 
 def new_pool():
     return ProcessPoolExecutor(max_workers=settings.workers, initializer=vision.warm_up)
+
+
+async def watch_restart_flag():
+    """Deploy yêu cầu khởi động lại: gửi SIGINT cho chính mình để uvicorn dừng êm như khi bấm Ctrl+C
+    (xử lý nốt request đang chạy, chạy phần tắt của lifespan); run-server.ps1 sẽ chạy lại với code mới."""
+    while True:
+        await asyncio.sleep(1)
+        if settings.restart_flag.exists():
+            settings.restart_flag.unlink(missing_ok=True)
+            log.warning("Có yêu cầu khởi động lại (deploy): dừng server")
+            signal.raise_signal(signal.SIGINT)
+            return
+
+
+async def save_visits_forever(visits: Visits):
+    while True:
+        await asyncio.sleep(settings.visits_save_every)
+        await run_in_threadpool(visits.save)
+
+
+def seed_visits(visits: Visits) -> None:
+    """Lần đầu có bộ đếm: tính các VĐV chắc chắn đã đăng nhập Không gian Runner từ trước
+    (đã khai báo người nhận thay, hoặc đã xác nhận miễn trừ trên web chứ không phải được ghi nhận tại quầy)."""
+    with database.SessionLocal() as db:
+        desk = {(m.group(1), m.group(2)) for d in db.scalars(select(AdminLog.detail).where(
+                    AdminLog.action == "Ghi nhận xác nhận miễn trừ"))
+                if (m := re.match(r"(\S+) BIB (\S+)", d or ""))}
+        rows = db.execute(select(Runner.event_id, Runner.id, Runner.bib, Event.slug)
+                          .join(Event, Event.id == Runner.event_id)
+                          .where(Runner.terms_accepted_at.is_not(None))).all()
+        found: dict[int, set[int]] = {}
+        for event_id, runner_id, bib, slug in rows:
+            if (slug, bib) not in desk:
+                found.setdefault(event_id, set()).add(runner_id)
+        for event_id, runner_id in db.execute(select(RunnerProxy.event_id, RunnerProxy.runner_id)).all():
+            found.setdefault(event_id, set()).add(runner_id)
+    for event_id, ids in found.items():
+        visits.seed_runners(event_id, ids)
+    visits.save()
 
 
 def staff_origin(request: Request) -> str:
@@ -433,6 +492,7 @@ def get_runner(request: Request, event: Event = Depends(get_event),
             runner = db.get(Runner, saved["runner_id"])
     if not runner or runner.event_id != event.id:
         raise HTTPException(401, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.")
+    request.app.state.visits.runner(event.id, runner.id)
     return event, runner
 
 
@@ -461,6 +521,7 @@ def runner_login(body: LoginRequest, request: Request, event: Event = Depends(ge
     if len(found) > 1:
         raise HTTPException(409, "Thông tin này trùng với nhiều vận động viên. Vui lòng liên hệ ban tổ chức.")
     runner = found[0]
+    state.visits.runner(event.id, runner.id, login=True)
     session = state.runner_sessions.put({"event_id": event.id, "runner_id": runner.id})
     return {"session": session, "runner": runner_json(event, runner)}
 
