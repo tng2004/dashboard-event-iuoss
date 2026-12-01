@@ -331,6 +331,8 @@ async function loadRunner() {
 /* ---------- thanh trên cùng ---------- */
 function syncNav() {
   document.querySelector(".nav").classList.toggle("scrolled", window.scrollY > 40);
+  // thanh nút dưới cùng (điện thoại) chỉ hiện khi đã cuộn: màn hình đầu đã có ô Không gian Runner lớn
+  document.querySelector(".dock").classList.toggle("on", window.scrollY > 40);
 }
 window.addEventListener("scroll", syncNav, { passive: true });
 syncNav();

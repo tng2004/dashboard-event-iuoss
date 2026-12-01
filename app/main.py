@@ -648,7 +648,8 @@ def runner_photo(current=Depends(get_runner)):
 
 
 def get_staff(request: Request, event: Event = Depends(get_event),
-              x_staff_session: str = Header("", max_length=64)) -> Event:
+              x_staff_session: str = Header("", max_length=64),
+              x_staff_geo: str = Header("", max_length=80)) -> Event:
     """Nhân viên quầy đăng nhập bằng tài khoản dashboard có quyền "pickup". Kiểm tra lại mỗi lần gọi:
     khoá tài khoản, bỏ quyền hay đóng nhận racekit là phiên ở quầy dừng ngay."""
     saved = request.app.state.staff_sessions.get(x_staff_session) if x_staff_session else None
@@ -660,8 +661,25 @@ def get_staff(request: Request, event: Event = Depends(get_event),
     if not allowed or not features.pickup_ready(event.id, load_settings(event)):
         request.app.state.staff_sessions.pop(x_staff_session)
         raise HTTPException(401, "Tài khoản đã bị khoá, hết quyền phát áo hoặc quầy đã đóng. Vui lòng đăng nhập lại.")
+    check_staff_geo(event, x_staff_geo)
     request.state.staff_user = account.username
     return event
+
+
+def check_staff_geo(event: Event, header: str) -> None:
+    """Bật giới hạn vị trí (dashboard) thì máy quầy phải gửi vị trí, trong bán kính quanh điểm phát.
+    Trả 428 (không phải 401/403) để trang quầy giữ phiên và hiện hướng dẫn bật vị trí. Không lưu vị trí."""
+    fence = features.geo_fence(event.id)
+    if not fence["on"]:
+        return
+    where = features.parse_geo(header) if header else None
+    if not where:
+        raise HTTPException(428, "Cần bật vị trí (GPS) trên máy này để dùng trang quầy.", headers={"X-Geo": "need"})
+    lat, lng, accuracy = where
+    away = features.distance_m(lat, lng, fence["lat"], fence["lng"])
+    if away - min(accuracy, features.GEO_MAX_ACCURACY) > fence["radius_m"]:
+        raise HTTPException(428, f"Máy đang cách điểm phát khoảng {away / 1000:.1f} km, ngoài bán kính "
+                                 f"{fence['radius_m'] / 1000:g} km nên không quét được.", headers={"X-Geo": "far"})
 
 
 @api.post("/events/{slug}/staff/login")
@@ -674,7 +692,9 @@ def staff_login(body: StaffLogin, request: Request, event: Event = Depends(get_e
             raise HTTPException(403, "Tài khoản này không có quyền phát áo. Liên hệ Quản trị viên để được cấp quyền.")
     admin.log_action(account.username, "Đăng nhập quầy", f"{event.slug} {client_ip(request)}")
     session = request.app.state.staff_sessions.put({"event_id": event.id, "admin_id": account.id})
-    return {"session": session, "username": account.username, "full_name": account.full_name}
+    fence = features.geo_fence(event.id)
+    return {"session": session, "username": account.username, "full_name": account.full_name,
+            "geo": {"on": fence["on"], "radius_m": fence["radius_m"]}}
 
 
 def accept_terms_at_desk(event: Event, runner: Runner, username: str, how: str) -> None:

@@ -1058,3 +1058,48 @@ def test_visits_counter(tmp_path):
     day = again.report(1)["days"][0]
     assert day["visitors"] == 2 and day["runners"] == 2 and day["pages"]["home"] == 4
     assert again.report(1)["runners_ever"] == {7: 2}
+
+
+def test_staff_geo_fence(client):
+    """Bật giới hạn vị trí: máy quầy phải gửi vị trí trong bán kính mới gọi được API quầy (428 nếu không)."""
+    from app.db import AdminUser
+
+    add_event("geo", TMP, kind="run")
+    import_runners("geo", "Số BIB,Họ tên,SĐT,CCCD\n951,Lê G,0901000951,001203000951\n".encode())
+    set_pickup("geo", True)
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="geochu", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "geochu", "password": "mat-khau-chu"})
+            .json()["session"]}
+    staff_url = "/api/events/geo/staff"
+    login = client.post(f"{staff_url}/login", json={"username": "geochu", "password": "mat-khau-chu"}).json()
+    assert login["geo"] == {"on": False, "radius_m": 3000}
+    staff = {"X-Staff-Session": login["session"]}
+    assert client.get(f"{staff_url}/stats", headers=staff).status_code == 200   # tắt: không cần vị trí
+
+    assert client.get(f"{api}/events/geo/geo", headers=boss).json()["on"] is False
+    assert client.put(f"{api}/events/geo/geo", headers=boss, json={"on": True, "radius_m": 3000}).status_code == 400
+    assert client.put(f"{api}/events/geo/geo", headers=boss,
+                      json={"on": True, "lat": 10.8777, "lng": 106.8016, "radius_m": 50}).status_code == 422
+    fence = client.put(f"{api}/events/geo/geo", headers=boss,
+                       json={"on": True, "lat": 10.8777, "lng": 106.8016, "radius_m": 3000}).json()
+    assert fence == {"on": True, "lat": 10.8777, "lng": 106.8016, "radius_m": 3000}
+
+    need = client.get(f"{staff_url}/stats", headers=staff)
+    assert need.status_code == 428 and need.headers["X-Geo"] == "need"
+    assert client.get(f"{staff_url}/stats", headers={**staff, "X-Staff-Geo": "abc"}).status_code == 428
+    near = {**staff, "X-Staff-Geo": "10.8900,106.8016,20"}        # cách ~1,4 km
+    assert client.get(f"{staff_url}/stats", headers=near).status_code == 200
+    assert client.get(f"{staff_url}/search", params={"q": "951"}, headers=near).status_code == 200
+    far = client.get(f"{staff_url}/stats", headers={**staff, "X-Staff-Geo": "10.7769,106.7009,20"})  # Q1, ~16 km
+    assert far.status_code == 428 and far.headers["X-Geo"] == "far" and "km" in far.json()["detail"]
+    # sai số GPS lớn được tính có lợi tối đa 500 m: cách 3,3 km, sai số 400 m thì qua
+    edge = f"{10.8777 + 3300 / 111195:.6f},106.8016,400"
+    assert client.get(f"{staff_url}/stats", headers={**staff, "X-Staff-Geo": edge}).status_code == 200
+    assert client.post(f"{staff_url}/login", json={"username": "geochu", "password": "mat-khau-chu"}) \
+        .json()["geo"]["on"] is True
+    # dashboard không bị giới hạn vị trí
+    assert client.post(f"{api}/events/geo/runners/951/pickup", headers=boss).status_code == 200
+    client.put(f"{api}/events/geo/geo", headers=boss, json={"on": False, "lat": 10.8777, "lng": 106.8016})
+    assert client.get(f"{staff_url}/stats", headers=staff).status_code == 200

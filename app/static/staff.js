@@ -10,7 +10,10 @@ let accessCode = "";
 let session = "";
 let current = null;   // VĐV đang hiển thị
 let mode = "pickup";  // quầy đang làm: "pickup" nhận đồ, "checkin" check-in chạy, "medal" phát huy chương
-const MODES = ["pickup", "checkin", "medal"];
+const ALL_MODES = ["pickup", "checkin", "medal"];
+// Chế độ quầy đang mở. Tạm ẩn "checkin" (check-in chạy) và "medal" (phát huy chương) cho đợt phát Race Kit;
+// thêm lại vào danh sách để hiện. API vẫn giữ nguyên.
+const MODES = ["pickup"];
 let busy = false;
 const options = { scanner: false, autoCheckin: false, beep: true };
 
@@ -36,6 +39,8 @@ async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (accessCode) headers["X-Access-Code"] = encodeURIComponent(accessCode);
   if (session) headers["X-Staff-Session"] = session;
+  const where = geoHeader();
+  if (where) headers["X-Staff-Geo"] = where;
   if (options.json) {
     headers["Content-Type"] = "application/json";
     options = { ...options, method: "POST", body: JSON.stringify(options.json) };
@@ -46,17 +51,55 @@ async function api(path, options = {}) {
   } catch {
     throw new Error("Mất kết nối mạng, vui lòng thử lại.");
   }
-  if (response.ok) return response.json();
+  if (response.ok) {
+    if (path.startsWith(base)) $("geo-box").hidden = true;
+    return response.json();
+  }
   let detail = "Có lỗi xảy ra, vui lòng thử lại.";
   try {
     const body = await response.json();
     if (typeof body.detail === "string") detail = body.detail;
   } catch { /* không phải JSON */ }
   if (response.status === 401) logout();
+  if (response.status === 428) geoBlocked(detail, response.headers.get("X-Geo"));
   if (response.status === 403 && !path.endsWith("/login")) show("code");
   const error = new Error(detail);
   error.status = response.status;
   throw error;
+}
+
+/* ---------- Giới hạn vị trí (bật ở dashboard): gửi vị trí máy kèm mỗi lần gọi quầy, không lưu ở máy chủ ---------- */
+let geo = null;          // {lat, lng, acc, at}
+let geoWatch = null;
+let geoRetry = false;    // quầy đang bị chặn vì chưa có vị trí: có vị trí đầu tiên thì tự mở lại
+function geoHeader() {
+  // máy đứng yên thì watchPosition không báo lại: giữ vị trí cuối cùng khi còn đang theo dõi
+  if (!geo) return "";
+  return `${geo.lat.toFixed(6)},${geo.lng.toFixed(6)},${Math.round(geo.acc)}`;
+}
+function geoNote(text) {
+  $("geo-text").textContent = text;
+  $("geo-box").hidden = false;
+}
+function startGeo() {
+  store("geo", "1");
+  if (geoWatch !== null) return;
+  if (!navigator.geolocation) { geoNote("Trình duyệt này không lấy được vị trí. Hãy dùng Chrome hoặc Safari."); return; }
+  geoWatch = navigator.geolocation.watchPosition((p) => {
+    const first = !geo;
+    geo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0, at: Date.now() };
+    if (first && geoRetry) { geoRetry = false; run(openDesk); }
+  }, (error) => {
+    geoNote(error.code === 1
+      ? "Chưa cho phép truy cập vị trí. Vào cài đặt trình duyệt, cho phép Vị trí với trang này rồi bấm Thử lại."
+      : "Chưa lấy được vị trí. Bật GPS / Dịch vụ định vị trên điện thoại rồi bấm Thử lại.");
+    if (error.code === 1) { navigator.geolocation.clearWatch(geoWatch); geoWatch = null; geo = null; }
+  }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
+}
+function geoBlocked(detail, kind) {
+  geoNote(kind === "far" ? `${detail} Hãy đến khu vực phát Race Kit rồi bấm Thử lại.` : `${detail} Đang lấy vị trí...`);
+  if (kind !== "far") geoRetry = true;
+  startGeo();
 }
 
 async function run(task) {
@@ -76,9 +119,9 @@ function show(part) {
 let today = "";
 let defaultMode = "pickup";
 function setMode(next, manual = false) {
-  mode = next;
+  mode = MODES.includes(next) ? next : MODES[0];
   if (manual) store("mode", `${mode}|${today}`);
-  for (const m of MODES) {
+  for (const m of ALL_MODES) {
     $(`mode-${m}`).classList.toggle("active", m === mode);
     $(`mode-${m}`).setAttribute("aria-pressed", String(m === mode));
     $(`${m}-panel`).hidden = m !== mode;
@@ -147,6 +190,7 @@ async function refreshStats() {
 
 function logout() {
   session = "";
+  $("geo-box").hidden = true;
   store("staff", "");
   store("staff-user", "");
   show("login");
@@ -182,6 +226,11 @@ async function start() {
   const home = (site.public_url || "") + (site.landing_event === slug ? "/" : "/?e=" + encodeURIComponent(slug));
   $("back").href = home;
   $("back-logos").href = home;
+  // Mã QR nhận đồ là link tới trang này (in sẵn trong email, không đổi được). Người chưa từng đăng nhập quầy
+  // trên trình duyệt này (thường là VĐV tự quét mã của mình) thì chuyển về trang chủ. Máy đã đăng nhập quầy
+  // dù phiên đã hết (server khởi động lại) vẫn ở lại để đăng nhập tiếp.
+  if (stored("staff")) store("desk", "1");   // máy đã đăng nhập từ trước bản này
+  if (params.get("t") && !stored("staff") && !stored("desk")) { location.replace(home); return; }
   const event = events.find((e) => e.slug === slug);
   if (!event) { status("Không tìm thấy sự kiện.", true); return; }
   $("title").textContent = event.name;
@@ -190,6 +239,7 @@ async function start() {
   if (event.needs_code && !accessCode) { show("code"); return; }
   session = stored("staff");
   if (!session) { show("login"); return; }
+  if (stored("geo")) startGeo();
   await openDesk();
 }
 
@@ -208,7 +258,9 @@ $("login").onsubmit = (e) => {
     $("staff-pass").value = "";
     session = result.session;
     store("staff", session);
+    store("desk", "1");   // máy quầy: giữ lại khi đăng xuất, quét mã bằng camera không bị chuyển về trang chủ
     store("staff-user", result.full_name ? `${result.full_name} (${result.username})` : result.username);
+    if (result.geo && result.geo.on) { geoRetry = true; startGeo(); } else store("geo", "");
     await openDesk();
   });
 };
@@ -427,6 +479,15 @@ async function act(path, body, message) {
   }
 }
 
+// ẩn nút, số liệu và tuỳ chọn của các chế độ đang tạm đóng
+for (const m of ALL_MODES) $(`mode-${m}`).hidden = !MODES.includes(m);
+document.querySelector(".mode-card").hidden = MODES.length < 2;
+$("stat-checked").parentElement.hidden = !MODES.includes("checkin");
+$("stat-medals").parentElement.hidden = !MODES.includes("medal");
+const statCount = [...document.querySelectorAll(".stats > div")].filter((d) => !d.hidden).length;
+document.querySelector(".stats").style.gridTemplateColumns = `repeat(${statCount}, 1fr)`;
+$("r-checkin").hidden = $("r-checkin").previousElementSibling.hidden = !MODES.includes("checkin");
+$("opt-auto-checkin").closest("label").hidden = !MODES.includes("checkin") && !MODES.includes("medal");
 $("mode-pickup").onclick = () => setMode("pickup", true);
 $("mode-checkin").onclick = () => setMode("checkin", true);
 $("mode-medal").onclick = () => setMode("medal", true);
@@ -437,12 +498,21 @@ $("give").onclick = () => run(async () => {
   const who = proxy ? ` (nhận thay: ${current.proxy_declared.name})` : "";
   await act("pickup", body, `Đã phát đồ size ${current.shirt_size || "—"} cho BIB ${current.bib}${who}.`);
 });
-$("undo").onclick = () => run(() => act("undo", {}, "Đã huỷ xác nhận phát đồ."));
+// huỷ là thao tác hiếm, dễ bấm nhầm: hỏi lại một lần, ghi rõ BIB và tên
+const sure = (what) => window.confirm(`${what} cho BIB ${current.bib} - ${current.full_name}?`);
+$("undo").onclick = () => {
+  if (!sure("Huỷ xác nhận đã phát đồ")) return;
+  run(() => act("undo", {}, "Đã huỷ xác nhận phát đồ."));
+};
 $("checkin").onclick = () => run(() => act("checkin", {}, `Đã check-in BIB ${current.bib}.`));
-$("checkin-undo").onclick = () => run(() => act("checkin/undo", {}, "Đã huỷ check-in."));
+$("checkin-undo").onclick = () => { if (sure("Huỷ check-in")) run(() => act("checkin/undo", {}, "Đã huỷ check-in.")); };
 $("medal-give").onclick = () => run(() => act("medal", {}, `Đã phát huy chương BIB ${current.bib}.`));
-$("medal-undo").onclick = () => run(() => act("medal/undo", {}, "Đã huỷ phát huy chương."));
+$("medal-undo").onclick = () => { if (sure("Huỷ phát huy chương")) run(() => act("medal/undo", {}, "Đã huỷ phát huy chương.")); };
 
+$("geo-retry").onclick = () => {
+  if (geoWatch === null) startGeo();
+  run(openDesk);
+};
 $("logout").onclick = () => { logout(); $("result").hidden = true; status(""); };
 
 setMode("pickup");

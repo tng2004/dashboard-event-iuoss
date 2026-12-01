@@ -671,6 +671,31 @@ def put_pickup(body: PickupSwitch, event: Event = Depends(admin_event), admin: A
     return get_terms(event)
 
 
+class GeoFence(BaseModel):
+    on: bool
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+    radius_m: int = Field(3000, ge=100, le=50000)
+
+
+@router.get("/events/{slug}/geo", dependencies=[Depends(need("terms"))])
+def get_geo(event: Event = Depends(admin_event)):
+    """Giới hạn vị trí trang quầy: máy nhân viên phải ở trong bán kính quanh điểm phát mới quét được."""
+    return features.geo_fence(event.id)
+
+
+@router.put("/events/{slug}/geo", dependencies=[Depends(need("terms"))])
+def put_geo(body: GeoFence, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    try:
+        fence = features.set_geo_fence(event.id, body.on, body.lat, body.lng, body.radius_m)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    where = f"{fence['lat']},{fence['lng']}" if fence["lat"] is not None else "chưa có toạ độ"
+    log_action(admin.username, "Bật giới hạn vị trí quầy" if body.on else "Tắt giới hạn vị trí quầy",
+               f"{event.slug} {where} bán kính {fence['radius_m']} m")
+    return fence
+
+
 # ---------- Tài khoản admin và nhật ký ----------
 
 class AdminCreate(BaseModel):

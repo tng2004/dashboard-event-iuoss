@@ -90,3 +90,54 @@ def set_pickup_open(event_id: int, on: bool) -> None:
     with database.SessionLocal.begin() as db:
         db.merge(EventOption(event_id=event_id, key=PICKUP_KEY, value="1" if on else "0"))
     CACHE.clear()
+
+
+# ---------- Giới hạn vị trí trang quầy: máy nhân viên phải ở trong bán kính quanh điểm phát ----------
+GEO_KEY = "staff.geo"
+GEO_DEFAULT = {"on": False, "lat": None, "lng": None, "radius_m": 3000}
+GEO_MAX_ACCURACY = 500   # mét: sai số GPS tối đa được tính có lợi cho máy quầy (trong nhà GPS kém)
+
+
+def geo_fence(event_id: int) -> dict:
+    """{"on", "lat", "lng", "radius_m"}; lưu JSON ở event_options khoá staff.geo."""
+    import json
+
+    def read():
+        with database.SessionLocal() as db:
+            row = db.get(EventOption, (event_id, GEO_KEY))
+        try:
+            return {**GEO_DEFAULT, **json.loads(row.value)} if row else dict(GEO_DEFAULT)
+        except ValueError:
+            return dict(GEO_DEFAULT)
+    return dict(CACHE.get(("geo", event_id), read))
+
+
+def set_geo_fence(event_id: int, on: bool, lat: float | None, lng: float | None, radius_m: int) -> dict:
+    import json
+    if on and (lat is None or lng is None):
+        raise ValueError("Cần toạ độ điểm phát trước khi bật giới hạn vị trí.")
+    value = json.dumps({"on": on, "lat": lat, "lng": lng, "radius_m": radius_m})
+    with database.SessionLocal.begin() as db:
+        db.merge(EventOption(event_id=event_id, key=GEO_KEY, value=value))
+    CACHE.clear()
+    return geo_fence(event_id)
+
+
+def distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Khoảng cách trên mặt đất (haversine), mét."""
+    from math import asin, cos, radians, sin, sqrt
+    p1, p2 = radians(lat1), radians(lat2)
+    a = sin((p2 - p1) / 2) ** 2 + cos(p1) * cos(p2) * sin(radians(lng2 - lng1) / 2) ** 2
+    return 2 * 6371000 * asin(sqrt(a))
+
+
+def parse_geo(header: str) -> tuple[float, float, float] | None:
+    """Header X-Staff-Geo "lat,lng,sai_so_m" do trang quầy gửi; sai thì None."""
+    try:
+        lat, lng, acc = (float(x) for x in header.split(","))
+    except ValueError:
+        return None
+    from math import isfinite
+    if not all(isfinite(v) for v in (lat, lng, acc)) or not (-90 <= lat <= 90 and -180 <= lng <= 180) or acc < 0:
+        return None
+    return lat, lng, acc

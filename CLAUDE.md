@@ -102,6 +102,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Endpoint theo sự kiện dùng `Depends(get_event)` để kiểm tra sự kiện đang mở và mã truy cập. Endpoint của VĐV dùng thêm `Depends(get_runner)` (header `X-Runner-Session`), của nhân viên dùng `Depends(get_staff)` (header `X-Staff-Session`; mỗi lần gọi kiểm tra lại tài khoản còn hoạt động, còn quyền `pickup` và quầy còn mở); phiên đều trong RAM. Ngoại lệ có chủ ý: ảnh gốc, chứng nhận và `/media` mở bằng thẻ `<a>`/`<img>`, nên `token` ngẫu nhiên đóng vai trò chìa khoá.
 - Đường dẫn ảnh gốc phải được kiểm tra nằm trong `source_dir`.
 - CSP là `default-src 'self'`: không dùng script/style inline, CDN hay tài nguyên ngoài. Chèn nội dung bằng `textContent`/DOM API.
+- Giới hạn vị trí trang quầy (dashboard > Quầy phát áo, `event_options` khoá `staff.geo`): khi bật, `get_staff` đòi header `X-Staff-Geo: lat,lng,sai_số_m` trong bán kính quanh điểm phát (sai số tính có lợi tối đa 500 m), sai thì 428 + `X-Geo: need|far` (trang quầy giữ phiên, hiện hướng dẫn). Không lưu vị trí; đăng nhập quầy và thao tác trên dashboard không bị giới hạn.
 - Server chỉ nghe localhost, đưa ra ngoài qua Cloudflare Tunnel. `CF-Connecting-IP` chỉ được tin khi kết nối đến từ localhost và `TRUST_PROXY` bật.
 - Không đọc hay in nội dung `.env` ra ngoài khi không cần.
 

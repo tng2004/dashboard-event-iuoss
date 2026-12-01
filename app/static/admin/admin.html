@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/admin/admin.css?v=10">
-  <script src="/static/admin/admin.js?v=17" defer></script>
+  <script src="/static/admin/admin.js?v=18" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -347,6 +347,18 @@
               <button type="button" id="pickup-accounts" class="btn ghost">Quản lý tài khoản</button>
             </div>
           </div>
+          <form id="geo-form" class="card">
+            <div class="card-head"><h3>Giới hạn vị trí quầy</h3><span id="geo-state" class="tag"></span></div>
+            <p class="muted small">Bật thì máy nhân viên phải cho phép lấy vị trí và ở trong bán kính quanh điểm phát mới quét / tra cứu / xác nhận được trên trang quầy. Vị trí chỉ dùng để kiểm tra, không lưu lại. Thao tác trên dashboard không bị giới hạn.</p>
+            <label class="check"><input id="geo-on" type="checkbox"> Bật giới hạn vị trí</label>
+            <div class="row2">
+              <label class="field"><span>Vĩ độ điểm phát</span><input id="geo-lat" inputmode="decimal" maxlength="40" placeholder="10.8777 (dán cả &quot;10.8777, 106.8016&quot; cũng được)" autocomplete="off"></label>
+              <label class="field"><span>Kinh độ điểm phát</span><input id="geo-lng" inputmode="decimal" maxlength="20" placeholder="106.8016" autocomplete="off"></label>
+            </div>
+            <label class="field"><span>Bán kính (km)</span><input id="geo-radius" type="number" min="0.1" max="50" step="0.1" value="3"></label>
+            <p class="muted small"><button type="button" id="geo-here" class="btn ghost sm">Dùng vị trí máy này</button> <a id="geo-map" target="_blank" rel="noopener" hidden>Xem điểm phát trên Google Maps</a></p>
+            <button class="btn primary">Lưu</button>
+          </form>
         </section>
 
         <!-- Đơn miễn trừ trách nhiệm (chỉ Quản trị viên) -->

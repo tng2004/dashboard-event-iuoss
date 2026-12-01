@@ -428,7 +428,12 @@ async function setPickup(received, button) {
   });
 }
 $("pk-give").onclick = (e) => setPickup(true, e.currentTarget);
-$("pk-undo").onclick = (e) => setPickup(false, e.currentTarget);
+$("pk-undo").onclick = (e) => {
+  const r = pickupCurrent;
+  if (!confirmText(`Huỷ xác nhận đã phát đồ cho BIB ${r.bib} - ${r.full_name}?
+VĐV sẽ được tính là CHƯA nhận Race Kit.`)) return;
+  setPickup(false, e.currentTarget);
+};
 
 /* Người nhận thay: người đã nhận (nếu đã phát) hoặc người VĐV khai báo uỷ quyền. */
 function proxyCell(r) {
@@ -532,7 +537,13 @@ $("rn-edit").onsubmit = (e) => {
     await loadRunners();
   });
 };
-$("rd-pickup").onclick = (e) => busy(e.currentTarget, async () => {
+$("rd-pickup").onclick = (e) => {
+  const r = rn.current;
+  if (r.shirt_received_at && !confirmText(`Huỷ đánh dấu đã nhận áo cho BIB ${r.bib} - ${r.full_name}?
+VĐV sẽ được tính là CHƯA nhận Race Kit.`)) return;
+  rdPickup(e.currentTarget);
+};
+const rdPickup = (button) => busy(button, async () => {
   const received = !rn.current.shirt_received_at;
   fillRunner(await api(evPath(`/runners/${enc(rn.current.bib)}/pickup?received=${received}`), { json: {} }));
   toast(received ? "Đã đánh dấu nhận áo." : "Đã huỷ đánh dấu nhận áo.");
@@ -913,6 +924,60 @@ $("pickup-toggle").onclick = (e) => {
 };
 $("pickup-accounts").onclick = () => go("admins");
 
+/* ---------- Giới hạn vị trí trang quầy ---------- */
+function showGeo(g) {
+  $("geo-on").checked = g.on;
+  $("geo-lat").value = g.lat ?? "";
+  $("geo-lng").value = g.lng ?? "";
+  $("geo-radius").value = g.radius_m / 1000;
+  $("geo-state").textContent = g.on ? `Đang bật · ${g.radius_m / 1000} km` : "Đang tắt";
+  $("geo-state").className = "tag " + (g.on ? "ok" : "warn");
+  geoMapLink();
+}
+function geoMapLink() {
+  const lat = parseFloat($("geo-lat").value), lng = parseFloat($("geo-lng").value);
+  const ok = Number.isFinite(lat) && Number.isFinite(lng);
+  $("geo-map").hidden = !ok;
+  if (ok) $("geo-map").href = `https://www.google.com/maps?q=${lat},${lng}`;
+}
+async function loadGeo() {
+  if (!slug) return;
+  showGeo(await api(evPath("/geo")));
+}
+// dán "vĩ độ, kinh độ" copy từ Google Maps vào ô vĩ độ thì tự tách
+$("geo-lat").addEventListener("input", () => {
+  const parts = $("geo-lat").value.split(",").map((s) => s.trim());
+  if (parts.length === 2 && parts[1]) { $("geo-lat").value = parts[0]; $("geo-lng").value = parts[1]; }
+  geoMapLink();
+});
+$("geo-lng").addEventListener("input", geoMapLink);
+$("geo-here").onclick = (e) => {
+  if (!navigator.geolocation) { toast("Trình duyệt này không lấy được vị trí.", true); return; }
+  const button = e.currentTarget;
+  button.disabled = true;
+  navigator.geolocation.getCurrentPosition((p) => {
+    button.disabled = false;
+    $("geo-lat").value = p.coords.latitude.toFixed(6);
+    $("geo-lng").value = p.coords.longitude.toFixed(6);
+    geoMapLink();
+    toast(`Đã lấy vị trí máy này (sai số khoảng ${Math.round(p.coords.accuracy)} m). Bấm Lưu để áp dụng.`);
+  }, (error) => {
+    button.disabled = false;
+    toast(error.code === 1 ? "Chưa cho phép truy cập vị trí trên trình duyệt này." : "Không lấy được vị trí.", true);
+  }, { enableHighAccuracy: true, timeout: 20000 });
+};
+$("geo-form").onsubmit = (e) => {
+  e.preventDefault();
+  const num = (id) => ($(id).value.trim() === "" ? null : Number($(id).value));
+  const body = { on: $("geo-on").checked, lat: num("geo-lat"), lng: num("geo-lng"),
+                 radius_m: Math.round(Number($("geo-radius").value) * 1000) };
+  if (body.on && !confirmText(`Bật giới hạn vị trí ${body.radius_m / 1000} km? Máy quầy ở ngoài bán kính hoặc không cho phép vị trí sẽ không quét được.`)) return;
+  busy(e.submitter || e.currentTarget.querySelector(".btn.primary"), async () => {
+    showGeo(await api(evPath("/geo"), { method: "PUT", json: body }));
+    toast(body.on ? "Đã bật giới hạn vị trí quầy." : "Đã lưu (giới hạn vị trí đang tắt).");
+  });
+};
+
 /* ---------- Tài khoản admin ---------- */
 let pwTarget = null;
 async function loadRoles() {
@@ -1146,7 +1211,7 @@ $("rl-delete").onclick = (e) => {
 const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
-  runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: loadTerms,
+  runners: loadRunners, photos: loadPhotos, events: loadEventsPage, terms: () => Promise.all([loadTerms(), loadGeo()]),
   admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); await loadSendStatus(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };

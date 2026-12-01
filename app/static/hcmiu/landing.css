@@ -351,8 +351,11 @@ dialog::backdrop{background:rgba(6,5,24,.82);backdrop-filter:blur(6px);-webkit-b
   .ctas .btn{flex:1 1 100%}
   .count{padding:22px;border-radius:24px}
   .hero{padding-top:48px}
-  .cover{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
-  .cue{bottom:calc(78px + env(safe-area-inset-bottom))}
+  /* "Khám phá thêm" nằm trong dòng chảy, ngay dưới nội dung (không đè lên chữ khi màn hình đầu đầy);
+     thanh nút dưới cùng (.dock) ẩn ở màn hình đầu, hiện khi cuộn */
+  .cover{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
+  .cover .cover-stage{margin-top:auto;margin-bottom:auto}
+  .cue{position:static;transform:none;margin-top:18px}
   .map img{border-radius:14px}
   .kit-img{margin:0 -16px}
   .marq{margin-top:36px}
@@ -378,6 +381,8 @@ dialog::backdrop{background:rgba(6,5,24,.82);backdrop-filter:blur(6px);-webkit-b
   .foot-grid{grid-template-columns:1fr;gap:22px}
   .dock{display:flex;position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:30;gap:6px;padding:6px;border-radius:999px;background:rgba(18,16,63,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 40px rgba(0,0,0,.4)}
   .dock .btn{flex:1;min-height:46px;padding:0 8px;font-size:13.5px}
+  .dock{transition:opacity .4s,transform .5s var(--ease)}
+  .dock:not(.on){opacity:0;transform:translateY(24px);pointer-events:none;visibility:hidden}
   #status:not(:empty){bottom:84px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}html{scroll-behavior:auto}}
