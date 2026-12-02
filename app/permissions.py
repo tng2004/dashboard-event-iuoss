@@ -2,7 +2,7 @@
 from sqlalchemy import select
 
 from . import db as database
-from .db import AdminRole, AdminUser, AdminUserRole
+from .db import AdminRole, AdminUser, AdminUserRole, AppSetting
 
 # mã quyền -> (tên hiển thị, nhóm). Thứ tự này là thứ tự hàng trong ma trận quyền.
 PERMISSIONS = {
@@ -12,6 +12,12 @@ PERMISSIONS = {
     "runners.export": ("Xuất CSV danh sách VĐV (có số điện thoại)", "Vận động viên"),
     "runners.import": ("Nhập danh sách VĐV từ CSV", "Vận động viên"),
     "certs": ("Ảnh & chứng nhận: gán chứng nhận, xuất ảnh VĐV", "Dữ liệu"),
+    "yb.view": ("Vào dashboard Yearbook: xem sinh viên, ảnh, thống kê", "Yearbook"),
+    "yb.photos": ("Tải ảnh lên, thay ảnh, đổi tên, chuyển ảnh sang MSSV khác", "Yearbook"),
+    "yb.delete": ("Xoá ảnh, khôi phục và dọn thùng rác", "Yearbook"),
+    "yb.refs": ("Xem và sửa danh sách sinh viên & mã 6 số", "Yearbook"),
+    "yb.export": ("Xuất CSV danh sách sinh viên, mã 6 số, thống kê", "Yearbook"),
+    "yb.ceremony": ("Ảnh buổi lễ: bật/tắt tìm ảnh bằng selfie", "Yearbook"),
     "events": ("Tạo, sửa, đóng/mở sự kiện", "Hệ thống"),
     "landing": ("Bật/tắt chức năng, ẩn/hiện nội dung landing", "Hệ thống"),
     "terms": ("Mở/đóng nhận racekit (mã QR, trang quầy)", "Hệ thống"),
@@ -27,6 +33,18 @@ DEFAULT_ROLES = [
     ("Nhân viên quầy", "Tra cứu VĐV và phát đồ tại quầy.", ["pickup", "runners.view"], False),
     ("Chỉ xem", "Xem tổng quan và danh sách VĐV.", ["runners.view"], False),
 ]
+
+
+# Vai trò mặc định của dashboard Yearbook: chỉ tạo một lần (đã xoá thì không tạo lại), đánh dấu trong app_settings
+YEARBOOK_ROLES = [
+    ("Yearbook – Quản lý", "Toàn bộ dashboard Yearbook, không quản lý tài khoản.",
+     ["yb.view", "yb.photos", "yb.delete", "yb.refs", "yb.export", "yb.ceremony", "logs"]),
+    ("Yearbook – Biên tập ảnh", "Xem, tải lên, sửa ảnh sinh viên; không xoá, không xem mã 6 số.",
+     ["yb.view", "yb.photos"]),
+    ("Yearbook – Chỉ xem", "Xem sinh viên, ảnh và thống kê.", ["yb.view"]),
+]
+YEARBOOK_SEEDED = "roles.yearbook_seeded"
+YB_PERMS = [p for p in PERMISSIONS if p.startswith("yb.")]
 
 
 def parse(text: str) -> list[str]:
@@ -46,6 +64,11 @@ def ensure_defaults() -> None:
         else:
             db.add(AdminRole(name=ADMIN_ROLE, description=DEFAULT_ROLES[0][1], permissions=",".join(ALL),
                              is_system=True))
+        if not db.get(AppSetting, YEARBOOK_SEEDED):
+            for name, text, perms in YEARBOOK_ROLES:
+                if name not in roles:
+                    db.add(AdminRole(name=name, description=text, permissions=",".join(perms), is_system=False))
+            db.add(AppSetting(key=YEARBOOK_SEEDED, value="1"))
 
 
 def role_of(db, admin_id: int) -> AdminRole | None:

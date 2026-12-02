@@ -23,7 +23,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import admin, face_models, features, permissions, runners, vision
+from . import admin, face_models, features, permissions, runners, vision, yb_admin
 from .config import settings
 from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore
@@ -116,9 +116,22 @@ def create_app() -> FastAPI:
     app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
     app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
     app.state.visits = Visits(settings.visits_file, settings.secret_key)
-    app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024))
+    app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024),
+                       large_prefix="/api/yb/", large_max_bytes=settings.yb_max_upload_mb * 1024 * 1024)
     app.add_middleware(Lanes, limit=settings.lane_limit, max_queue=settings.lane_queue, wait=settings.lane_wait,
                        cache=features.CACHE)
+
+    @app.middleware("http")
+    async def yearbook_proxy_only(request: Request, call_next):
+        """Dashboard Yearbook chỉ mở qua server yearbook (yearbook.iuoss.com/admin), nhận ra nhờ header
+        X-YB-Proxy = YB_PROXY_SECRET. Thiếu hoặc sai (kể cả khi chưa đặt bí mật) thì như không tồn tại."""
+        path = request.url.path
+        if path == "/yb-admin" or path.startswith("/api/yb/"):
+            given = request.headers.get("x-yb-proxy", "")
+            if not settings.yb_proxy_secret or not secrets.compare_digest(given.encode(),
+                                                                          settings.yb_proxy_secret.encode()):
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
+        return await call_next(request)
 
     @app.middleware("http")
     async def admin_host_only(request: Request, call_next):
@@ -168,6 +181,7 @@ def create_app() -> FastAPI:
 
     app.include_router(api)
     app.include_router(admin.router)
+    app.include_router(yb_admin.router)
     app.mount("/media", ImmutableFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -206,6 +220,10 @@ def create_app() -> FastAPI:
     @app.get("/admin")
     def admin_page():
         return FileResponse(STATIC / "admin" / "admin.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/yb-admin")
+    def yearbook_admin_page():
+        return FileResponse(STATIC / "yb" / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/health")
     def health(request: Request):

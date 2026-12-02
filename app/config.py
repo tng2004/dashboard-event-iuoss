@@ -90,6 +90,31 @@ class Settings(BaseSettings):
     preview_max_side: int = 2048
     thumb_max_side: int = 480
 
+    # Dashboard quản lý ảnh Yearbook (yearbook.iuoss.com/admin, do server yearbook chuyển tiếp về đây).
+    # /yb-admin và /api/yb chỉ mở khi request mang header X-YB-Proxy đúng YB_PROXY_SECRET; bỏ trống = tắt hẳn.
+    yb_proxy_secret: str = ""
+    yb_dir: Path = Path("D:/yearbook")          # thư mục dự án yearbook (data/photos, data/cache, data/refs.csv)
+    yb_db_url: str = ""                         # để trống thì ghép từ YB_DB_* (MySQL riêng của yearbook)
+    yb_db_host: str = "127.0.0.1"
+    yb_db_port: int = 3307
+    yb_db_user: str = "yearbook"
+    yb_db_password: str = ""
+    yb_db_name: str = "yearbook"
+    yb_event: str = "le-tot-nghiep-2026"        # sự kiện Album chứa ảnh buổi lễ
+    yb_google_api_key: str = ""                 # nhập ảnh từ thư mục Google Drive công khai
+    yb_max_upload_mb: int = 1024                # tổng dung lượng 1 lần tải lên (zip lớn)
+    yb_max_photo_mb: int = 40                   # mỗi ảnh
+
+    @property
+    def yb_database_url(self):
+        if self.yb_db_url:
+            return self.yb_db_url
+        return URL.create(
+            "mysql+pymysql", username=self.yb_db_user, password=self.yb_db_password,
+            host=self.yb_db_host, port=self.yb_db_port, database=self.yb_db_name,
+            query={"charset": "utf8mb4"},
+        )
+
     @property
     def database_url(self):
         if self.db_url:

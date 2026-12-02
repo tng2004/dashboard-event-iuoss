@@ -72,6 +72,8 @@ async function api(path, options = {}) {
 let geo = null;          // {lat, lng, acc, at}
 let geoWatch = null;
 let geoRetry = false;    // quầy đang bị chặn vì chưa có vị trí: có vị trí đầu tiên thì tự mở lại
+let geoWaiters = [];
+let geoTimer = 0;     // chờ vị trí đầu tiên (waitGeo)
 function geoHeader() {
   // máy đứng yên thì watchPosition không báo lại: giữ vị trí cuối cùng khi còn đang theo dõi
   if (!geo) return "";
@@ -81,25 +83,39 @@ function geoNote(text) {
   $("geo-text").textContent = text;
   $("geo-box").hidden = false;
 }
+function gotPosition(p) {
+  const first = !geo;
+  geo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0, at: Date.now() };
+  geoWaiters.splice(0).forEach((done) => done());
+  if (first && geoRetry) { geoRetry = false; run(openDesk); }
+}
+/** Chờ có vị trí đầu tiên (tối đa ms), để lần gọi quầy đầu tiên đã kèm vị trí. */
+function waitGeo(ms) {
+  if (geo || geoWatch === null) return Promise.resolve();
+  return new Promise((done) => { geoWaiters.push(done); setTimeout(done, ms); });
+}
 function startGeo() {
   store("geo", "1");
   if (geoWatch !== null) return;
   if (!navigator.geolocation) { geoNote("Trình duyệt này không lấy được vị trí. Hãy dùng Chrome hoặc Safari."); return; }
-  geoWatch = navigator.geolocation.watchPosition((p) => {
-    const first = !geo;
-    geo = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0, at: Date.now() };
-    if (first && geoRetry) { geoRetry = false; run(openDesk); }
-  }, (error) => {
+  // watchPosition không phải lúc nào cũng báo khi máy di chuyển: hỏi lại vị trí mỗi phút
+  if (!geoTimer) geoTimer = setInterval(() => {
+    if (geoWatch !== null) navigator.geolocation.getCurrentPosition(gotPosition, () => {}, { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
+  }, 60000);
+  geoWatch = navigator.geolocation.watchPosition(gotPosition, (error) => {
     geoNote(error.code === 1
       ? "Chưa cho phép truy cập vị trí. Vào cài đặt trình duyệt, cho phép Vị trí với trang này rồi bấm Thử lại."
       : "Chưa lấy được vị trí. Bật GPS / Dịch vụ định vị trên điện thoại rồi bấm Thử lại.");
+    geoWaiters.splice(0).forEach((done) => done());
     if (error.code === 1) { navigator.geolocation.clearWatch(geoWatch); geoWatch = null; geo = null; }
   }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
 }
 function geoBlocked(detail, kind) {
   geoNote(kind === "far" ? `${detail} Hãy đến khu vực phát Race Kit rồi bấm Thử lại.` : `${detail} Đang lấy vị trí...`);
-  if (kind !== "far") geoRetry = true;
   startGeo();
+  if (kind === "far") return;
+  // vị trí đã về trong lúc request đang chạy: mở lại ngay; chưa có thì mở lại khi có
+  if (geo) setTimeout(() => run(openDesk), 0); else geoRetry = true;
 }
 
 async function run(task) {
@@ -239,7 +255,7 @@ async function start() {
   if (event.needs_code && !accessCode) { show("code"); return; }
   session = stored("staff");
   if (!session) { show("login"); return; }
-  if (stored("geo")) startGeo();
+  if (stored("geo")) { startGeo(); await waitGeo(10000); }
   await openDesk();
 }
 
@@ -260,7 +276,7 @@ $("login").onsubmit = (e) => {
     store("staff", session);
     store("desk", "1");   // máy quầy: giữ lại khi đăng xuất, quét mã bằng camera không bị chuyển về trang chủ
     store("staff-user", result.full_name ? `${result.full_name} (${result.username})` : result.username);
-    if (result.geo && result.geo.on) { geoRetry = true; startGeo(); } else store("geo", "");
+    if (result.geo && result.geo.on) { startGeo(); await waitGeo(15000); } else store("geo", "");
     await openDesk();
   });
 };

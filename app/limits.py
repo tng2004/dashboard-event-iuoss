@@ -108,14 +108,32 @@ class SessionStore:
 class BodyLimit:
     """ASGI middleware: cắt request quá lớn ngay khi đang nhận, trước khi ghi hết ra đĩa."""
 
-    def __init__(self, app, max_bytes: int):
+    def __init__(self, app, max_bytes: int, large_prefix: str = "", large_max_bytes: int = 0):
         self.app, self.max_bytes = app, max_bytes
+        # Đường dẫn bắt đầu bằng large_prefix (dashboard Yearbook: tải zip ảnh) được phép tới large_max_bytes
+        # và KHÔNG đọc dồn vào RAM: body chảy thẳng vào ứng dụng (UploadFile tự ghi ra file tạm).
+        self.large_prefix, self.large_max = large_prefix, large_max_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
         too_big = JSONResponse({"detail": "Ảnh tải lên quá lớn."}, status_code=413)
         declared = dict(scope["headers"]).get(b"content-length", b"")
+        if self.large_prefix and scope["path"].startswith(self.large_prefix):
+            if declared.isdigit() and int(declared) > self.large_max:
+                return await JSONResponse({"detail": f"Tải lên quá lớn (tối đa {self.large_max // 2**20} MB)."},
+                                          status_code=413)(scope, receive, send)
+            seen = 0
+
+            async def counted():
+                nonlocal seen
+                message = await receive()
+                seen += len(message.get("body", b""))
+                if seen > self.large_max:
+                    return {"type": "http.disconnect"}
+                return message
+
+            return await self.app(scope, counted, send)
         if declared.isdigit() and int(declared) > self.max_bytes:
             return await too_big(scope, receive, send)
 

@@ -59,6 +59,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 | `app/static/hcmiu/` | Trang chủ HCMIU Run 2026 (landing): hiện ở `/` khi đặt `LANDING_EVENT`, gọi cùng API tìm ảnh/VĐV của sự kiện đó. Nội dung giải (lịch trình, giá vé, size áo) viết thẳng trong HTML/JS |
 | `app/admin.py`, `app/static/admin/` | Trang quản trị `/admin` (tông màu HCMIU Run): tổng quan, phát áo, VĐV (tìm/sửa/xuất CSV), nhập CSV, gán chứng nhận, sự kiện, điều khoản + mã phát áo, tài khoản admin, nhật ký |
 | `app/permissions.py` | Quyền admin, vai trò mặc định (`admin_roles`, `admin_user_roles`); endpoint dùng `Depends(need("quyền"))` |
+| `app/yb_admin.py`, `app/yearbook.py`, `app/yb_jobs.py`, `app/static/yb/` | Dashboard quản lý ảnh Yearbook (`/yb-admin`, API `/api/yb`), người dùng mở ở `yearbook.iuoss.com/admin` (server yearbook Node chuyển tiếp, `D:\yearbook\src\ybproxy.js`). Đọc/ghi thẳng dữ liệu yearbook: MySQL riêng (`YB_DB_*`, cổng 3307: `photos`, `access_log`, `download_log`, `survey_tickets`, thêm bảng `photo_trash`), ảnh `YB_DIR/data/photos/<MSSV>/`, cache `YB_DIR/data/cache`, `YB_DIR/data/refs.csv` (CRLF, không BOM; bản cũ lưu `data/refs-history`). Chức năng: tổng quan, sinh viên & ảnh (tải lên, thay, đổi tên/chuyển MSSV, xoá vào thùng rác `data/trash`), nhập zip/Google Drive chạy nền, mã 6 số (sửa, tạo, nhập CSV có xem trước), kiểm tra DB ↔ ổ đĩa, ảnh buổi lễ (sự kiện `YB_EVENT`, bật/tắt tìm ảnh), hoạt động, nhật ký (`action` bắt đầu bằng "Yearbook:"), tài khoản & ma trận quyền (dùng chung với `/admin`) |
 | `app/features.py` | Bật/tắt chức năng và ẩn/hiện khối landing theo sự kiện (`event_options`); `photos`/`certificate` bị chặn ở máy chủ khi tắt |
 | `app/mailer.py` | Email báo BIB cho VĐV qua SMTP (`send-emails`) hoặc xuất CSV mail merge (`export-mail`); mẫu email soạn trên dashboard lưu ở `app_settings` (`mail.subject`, `mail.body`), chưa soạn thì dùng `DEFAULT_TEMPLATE` |
 | `app/mailpass.py` | Bản HTML "thẻ pass" của email báo BIB (style inline, bảng), giờ xuất phát/đóng đường và sơ đồ theo cự ly viết thẳng trong `COURSES` (lịch nhận Race Kit chỉ ở nội dung mẫu email, không lặp trên thẻ pass). Có mã QR nhận đồ (nhúng `cid:` + đính kèm PNG `QR-BIB-<bib>.png`), quy tắc ngầm: nhận Race Kit / check-in (quầy và dashboard) thì tự ghi nhận VĐV đã xác nhận đơn miễn trừ (`accept_terms_at_desk`, có nhật ký) |
@@ -105,6 +106,13 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Giới hạn vị trí trang quầy (dashboard > Quầy phát áo, `event_options` khoá `staff.geo`): khi bật, `get_staff` đòi header `X-Staff-Geo: lat,lng,sai_số_m` trong bán kính quanh điểm phát (sai số tính có lợi tối đa 500 m), sai thì 428 + `X-Geo: need|far` (trang quầy giữ phiên, hiện hướng dẫn). Không lưu vị trí; đăng nhập quầy và thao tác trên dashboard không bị giới hạn.
 - Server chỉ nghe localhost, đưa ra ngoài qua Cloudflare Tunnel. `CF-Connecting-IP` chỉ được tin khi kết nối đến từ localhost và `TRUST_PROXY` bật.
 - Không đọc hay in nội dung `.env` ra ngoài khi không cần.
+
+**Dashboard Yearbook**
+- `/yb-admin` và `/api/yb/*` chỉ mở khi có header `X-YB-Proxy` đúng `YB_PROXY_SECRET` (middleware `yearbook_proxy_only`; bí mật trống = tắt); cùng giá trị nằm trong `.env` của yearbook. Trang mở qua yearbook nên đường dẫn tài nguyên là `/admin/assets/*` (= `/static/yb/*`) và `/admin/fonts/*`.
+- Dùng chung tài khoản, phiên (`X-Admin-Session`), vai trò, ma trận quyền và nhật ký với `/admin`. Quyền nhóm "Yearbook": `yb.view` (vào dashboard), `yb.photos`, `yb.delete`, `yb.refs` (thấy và sửa mã 6 số; không có quyền này thì API không trả mã), `yb.export`, `yb.ceremony`. Đăng nhập dashboard cần `yb.view` hoặc `admins`. Ba vai trò "Yearbook – …" tạo một lần lúc khởi động (cờ `roles.yearbook_seeded` trong `app_settings`, đã xoá thì không tạo lại).
+- `BodyLimit` cho `/api/yb/` tới `YB_MAX_UPLOAD_MB` và không đọc dồn body vào RAM (zip lớn); các đường dẫn khác giữ `MAX_UPLOAD_MB`.
+- MSSV đoán từ tên file theo mẫu chữ rồi số (`[A-Za-z]{4,8}[0-9]{4,6}`), để "DSC00022.jpg" không thành MSSV; không đoán được thì báo lỗi, người dùng chọn MSSV trước khi tải.
+- Sửa/chuyển/xoá ảnh phải xoá cache của ảnh đó (`yearbook.clear_cache`: `v<id>_*`, `m<id>_*`, `p<id>_*`, `a<id>.jpg`) để trang yearbook tạo lại. Ghi file ảnh và `refs.csv` qua khoá `_files_lock`, ghi file tạm rồi đổi tên.
 
 ## Test
 
