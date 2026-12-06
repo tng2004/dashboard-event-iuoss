@@ -342,6 +342,12 @@ function showCert(runner) {
         rejected: `Minh chứng chưa được duyệt${proof.reason ? ` (${proof.reason})` : ""}. Vui lòng gửi lại ở Không gian Runner.` }[proof.status];
     return;
   }
+  if (runner.features && runner.features.upload === false) {   // tắt "Gửi ảnh nhận chứng nhận"
+    $("c-upload").hidden = true;
+    $("c-state").textContent = runner.certificate ? "Chứng nhận của bạn đã sẵn sàng."
+      : "Chứng nhận của bạn đang được chuẩn bị, vui lòng quay lại sau.";
+    return;
+  }
   $("c-upload").hidden = false;
   $("c-upload").textContent = runner.photo_at ? "Gửi ảnh khác" : "Gửi ảnh để in lên chứng nhận";
   $("c-state").textContent = runner.certificate

@@ -835,7 +835,7 @@ def test_feature_toggles_and_permissions(client):
     assert put.status_code == 200 and put.json()["values"]["photos"] is False
     assert client.put(f"{api}/events/flags/features", headers=boss, json={"khong-co": True}).status_code == 400
     listed = {e["slug"]: e for e in client.get("/api/events").json()}["flags"]
-    assert listed["features"] == {"photos": False, "certificate": False, "racekit": True, "intro": True, "facts": True,
+    assert listed["features"] == {"photos": False, "certificate": False, "upload": True, "racekit": True, "intro": True, "facts": True,
                                   "schedule": True, "course": True}
     assert client.get("/api/events/flags/bib/901").status_code == 403
     runner = {"X-Runner-Session": client.post("/api/events/flags/runner/login",
@@ -1810,6 +1810,12 @@ def test_medal_unlocks_certificate(client):
     proxy = {"name": "Đào Văn Bảo", "phone": "0901234567", "id_last4": "1234"}
     assert client.put("/api/events/hcmo/runner/proxy", headers=ha, json=proxy).status_code == 403
     assert client.get("/api/site").json() is not None
+
+    # tắt "Gửi ảnh nhận chứng nhận": máy chủ chặn VĐV gửi ảnh, chứng nhận vẫn tải được
+    assert client.put(f"{api}/events/hcmo/features", headers=boss, json={"upload": False}).json()["values"]["upload"] is False
+    assert client.get("/api/events/hcmo/runner/me", headers=ha).json()["features"]["upload"] is False
+    blocked = client.post("/api/events/hcmo/runner/photo", headers=ha, files={"file": ("a.jpg", b"x", "image/jpeg")})
+    assert blocked.status_code == 403 and "Gửi ảnh" in blocked.json()["detail"]
 
 
 def test_emergency_contact(client):

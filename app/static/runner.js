@@ -234,7 +234,7 @@ async function render(runner) {
   const on = runner.features || {};
   for (const id of ["photo-card", "cert-card", "nav-photo"]) $(id).hidden = on.certificate === false;
   for (const id of ["find-card", "nav-find"]) $(id).hidden = on.photos === false;
-  // giải đã xong (tắt "Nhận racekit"): chỉ còn chứng nhận, gửi ảnh và tìm ảnh
+  // giải đã xong (tắt "Nhận racekit"): chỉ còn chứng nhận, gửi ảnh (nếu bật) và tìm ảnh
   for (const id of ["pass-card", "nav-pass", "emg-card"]) $(id).hidden = on.racekit === false;
   $("photo-at").textContent = runner.photo_at ? `Đã gửi lúc ${when(runner.photo_at)}` : "Bạn chưa gửi ảnh.";
   $("photo-label").firstChild.textContent = runner.photo_at ? "Gửi ảnh khác " : "Chọn ảnh để gửi ";
@@ -399,8 +399,11 @@ function renderProof(runner) {
   const on = p.required && !(runner.features && runner.features.certificate === false);
   $("proof-card").hidden = !on;
   if (on) $("photo-card").hidden = true;   // giải cần minh chứng: thay cho mục gửi ảnh
-  $("nav-photo").lastChild.textContent = on ? "Gửi minh chứng nhận chứng nhận" : "Gửi ảnh nhận chứng nhận";
-  $("nav-photo").href = on ? "#proof-card" : "#photo-card";
+  // tắt "Gửi ảnh nhận chứng nhận": ẩn mục gửi ảnh, thanh chức năng dẫn thẳng tới chứng nhận
+  const upload = !(runner.features && runner.features.upload === false);
+  if (!on && !upload) $("photo-card").hidden = true;
+  $("nav-photo").lastChild.textContent = on ? "Gửi minh chứng nhận chứng nhận" : upload ? "Gửi ảnh nhận chứng nhận" : "Chứng nhận của bạn";
+  $("nav-photo").href = on ? "#proof-card" : upload ? "#photo-card" : "#cert-card";
   if (!on) return;
   if (p.medal && p.status !== "approved") {   // đã nhận huy chương ở vạch đích: không cần minh chứng
     $("proof-state").replaceChildren(pel("b", "Bạn đã nhận huy chương ở vạch đích."),

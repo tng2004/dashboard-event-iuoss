@@ -394,7 +394,7 @@ def _list_events():
 def require_feature(event: Event, key: str) -> None:
     """Chức năng đang bị ban tổ chức tạm đóng thì chặn ở máy chủ, không chỉ ẩn trên giao diện."""
     if not features.load(event.id)[key]:
-        name = {"photos": "Tìm ảnh", "certificate": "Chứng nhận", "racekit": "Nhận racekit"}.get(key, "Chức năng này")
+        name = {"photos": "Tìm ảnh", "certificate": "Chứng nhận", "racekit": "Nhận racekit", "upload": "Gửi ảnh"}.get(key, "Chức năng này")
         raise HTTPException(403, f"{name} đang tạm đóng, ban tổ chức sẽ mở lại sau.")
 
 
@@ -586,6 +586,7 @@ async def runner_upload_photo(request: Request, current=Depends(get_runner), fil
     """VĐV gửi ảnh sau khi chạy xong để BTC ghép vào chứng nhận. Ảnh mới thay ảnh cũ."""
     event, runner = current
     require_feature(event, "certificate")
+    require_feature(event, "upload")
     state = request.app.state
     throttle(state.detect_limit, request)
     job = partial(vision.normalize_photo, await file.read(), max_pixels=settings.max_upload_pixels,

@@ -1,6 +1,6 @@
 """Bật/tắt chức năng và ẩn/hiện nội dung theo từng sự kiện (bảng event_options).
 
-"photos", "certificate" và "racekit" (mã QR, uỷ quyền nhận thay của VĐV) được máy chủ chặn thật khi tắt; các khối còn lại chỉ là ẩn/hiện trên landing page.
+"photos", "certificate", "upload" (VĐV gửi ảnh) và "racekit" (mã QR, uỷ quyền nhận thay của VĐV) được máy chủ chặn thật khi tắt; các khối còn lại chỉ là ẩn/hiện trên landing page.
 """
 from sqlalchemy import select
 
@@ -12,10 +12,13 @@ from .limits import TTLCache
 # mã -> (tên, mô tả, nhóm). Mặc định mọi thứ đều bật.
 FEATURES = {
     "photos": ("Tìm ảnh sự kiện", "Tìm ảnh bằng selfie hoặc số BIB (landing, trang VĐV, trang tìm ảnh).", "function"),
-    "certificate": ("E-certificate", "VĐV gửi ảnh sau khi chạy và tải chứng nhận hoàn thành.", "function"),
+    "certificate": ("E-certificate", "VĐV xem và tải chứng nhận hoàn thành (tắt thì ẩn cả mục gửi ảnh).", "function"),
+    "upload": ("Gửi ảnh nhận chứng nhận",
+               "VĐV gửi ảnh sau khi chạy ở Không gian Runner. Tắt khi chứng nhận đã mở cho mọi VĐV: chỉ còn xem / tải "
+               "chứng nhận (không ảnh hưởng minh chứng hoàn thành).", "function"),
     "racekit": ("Nhận racekit (Không gian Runner)",
                 "Thẻ VĐV có mã QR nhận racekit / check-in, đơn miễn trừ trách nhiệm, uỷ quyền nhận thay, người liên hệ "
-                "khẩn cấp. Tắt sau khi giải kết thúc: VĐV chỉ còn thấy chứng nhận, gửi ảnh và tìm ảnh.", "function"),
+                "khẩn cấp. Tắt sau khi giải kết thúc: VĐV chỉ còn thấy chứng nhận, gửi ảnh (nếu bật) và tìm ảnh.", "function"),
     "intro": ("Giới thiệu", "Khối giới thiệu giải và dải chữ chạy (đồng hồ đếm ngược luôn ở màn hình đầu).", "landing"),
     "facts": ("Thông tin nhanh", "Các ô Raceday, cự ly, hotline.", "landing"),
     "schedule": ("Lịch trình", "Lịch trình nhận racekit và ngày Raceday.", "landing"),

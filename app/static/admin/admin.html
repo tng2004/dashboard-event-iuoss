@@ -7,7 +7,7 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=27">
+  <link rel="stylesheet" href="/static/admin/admin.css?v=28">
   <script src="/static/admin/admin.js?v=43" defer></script>
 </head>
 <body>
@@ -124,7 +124,7 @@
     <div class="main">
       <header class="appbar">
         <button type="button" id="toggle-sider" class="icon-btn" aria-label="Thu gọn menu"><svg class="ico"><use href="#i-panel"/></svg></button>
-        <a id="hub-link" class="btn ghost sm hub-link" href="/" hidden><svg class="ico sm"><use href="#i-grid"/></svg>Tất cả sự kiện</a>
+        <a id="hub-link" class="btn ghost sm hub-link" href="/" title="Tất cả sự kiện" hidden><svg class="ico sm"><use href="#i-grid"/></svg><span>Tất cả sự kiện</span></a>
         <label class="event-pick">
           <svg class="ico"><use href="#i-calendar"/></svg>
           <select id="event-select" aria-label="Sự kiện"></select>
@@ -175,15 +175,15 @@
             <div class="grid-2">
               <div class="card">
                 <div class="card-head"><h3>Lượt truy cập theo ngày</h3><small class="muted" id="ov-visits-since"></small></div>
-                <table class="table"><thead><tr><th>Ngày</th><th class="num">Người truy cập</th><th class="num">Lượt xem trang</th><th class="num">VĐV vào Runner</th><th class="num">Lượt đăng nhập</th></tr></thead><tbody id="ov-visits"></tbody></table>
+                <div class="table-wrap"><table class="table"><thead><tr><th>Ngày</th><th class="num">Người truy cập</th><th class="num">Lượt xem trang</th><th class="num">VĐV vào Runner</th><th class="num">Lượt đăng nhập</th></tr></thead><tbody id="ov-visits"></tbody></table></div>
               </div>
               <div class="card">
                 <div class="card-head"><h3>Theo cự ly</h3></div>
-                <table class="table"><thead><tr><th>Cự ly</th><th class="num">VĐV</th><th class="num">Đã nhận áo</th><th class="w-bar"></th></tr></thead><tbody id="ov-dist"></tbody></table>
+                <div class="table-wrap"><table class="table"><thead><tr><th>Cự ly</th><th class="num">VĐV</th><th class="num">Đã nhận áo</th><th class="w-bar"></th></tr></thead><tbody id="ov-dist"></tbody></table></div>
               </div>
               <div class="card">
                 <div class="card-head"><h3>Theo size áo</h3></div>
-                <table class="table"><thead><tr><th>Size</th><th class="num">Đăng ký</th><th class="num">Đã phát</th><th class="num">Còn lại</th></tr></thead><tbody id="ov-size"></tbody></table>
+                <div class="table-wrap"><table class="table"><thead><tr><th>Size</th><th class="num">Đăng ký</th><th class="num">Đã phát</th><th class="num">Còn lại</th></tr></thead><tbody id="ov-size"></tbody></table></div>
               </div>
               <div class="card">
                 <div class="card-head"><h3>Phát áo gần đây</h3><button type="button" class="btn ghost sm" data-goto="pickup">Mở quầy phát áo</button></div>
@@ -241,7 +241,7 @@
           <div class="grid-2">
             <div class="card">
               <div class="card-head"><h3>Theo cự ly</h3></div>
-              <table class="table"><thead><tr><th>Cự ly</th><th class="num">Có huy chương</th><th class="num">Đã nhận</th><th class="num">Còn lại</th><th class="w-bar"></th></tr></thead><tbody id="md-dist"></tbody></table>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Cự ly</th><th class="num">Có huy chương</th><th class="num">Đã nhận</th><th class="num">Còn lại</th><th class="w-bar"></th></tr></thead><tbody id="md-dist"></tbody></table></div>
             </div>
             <div class="card">
               <div class="card-head"><h3>Phát ở vạch đích</h3></div>
