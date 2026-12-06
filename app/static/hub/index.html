@@ -7,8 +7,8 @@
   <title>Dashboard sự kiện — IU</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/hub/hub.css?v=1">
-  <script src="/static/hub/hub.js?v=1" defer></script>
+  <link rel="stylesheet" href="/static/hub/hub.css?v=3">
+  <script src="/static/hub/hub.js?v=3" defer></script>
 </head>
 <body>
 <svg class="sprite" aria-hidden="true">
@@ -16,6 +16,7 @@
   <symbol id="i-cap" viewBox="0 0 24 24"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="m8.2 13.8-1.7 7.7L12 19l5.5 2.5-1.7-7.7"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
@@ -52,7 +53,7 @@
       <h2 id="hello"></h2>
       <p class="muted">Chọn sự kiện để mở dashboard quản lý. Có thể quay lại trang này bằng nút "Tất cả sự kiện" trong mỗi dashboard.</p>
     </div>
-    <div id="cards" class="cards"></div>
+    <div id="cards" class="groups"></div>
     <p id="empty" class="muted" hidden>Chưa có sự kiện nào bạn được quản lý.</p>
   </main>
 </div>

@@ -7,6 +7,10 @@
 # -Auto (auto-deploy.ps1 gọi): không deploy khi còn file đang sửa dở chưa commit.
 param([switch]$SkipTests, [switch]$Auto, [int]$Port = 8100, [string]$TaskName = "Album Server")
 $ErrorActionPreference = "Continue"
+# git và python in ra UTF-8, còn tác vụ chạy ngầm đọc theo bảng mã OEM nên tiếng Việt trong nhật ký bị vỡ
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$env:PYTHONIOENCODING = "utf-8"
 $root = Split-Path $PSScriptRoot
 Set-Location $root
 New-Item -ItemType Directory -Force logs, data | Out-Null

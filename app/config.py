@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # scripts/deploy.ps1 tạo file này để server tự dừng êm (xử lý nốt request, lưu bộ đếm);
     # run-server.ps1 khởi động lại với code mới. Server thử ở cổng khác nên đặt file khác.
     restart_flag: Path = ROOT / "data" / "restart.request"
+    # Cổng của server để nhận thêm kết nối ở [::1] (app/loopback6.py): Cloudflare Tunnel đặt "localhost:<cổng>"
+    # thì Windows phân giải ra ::1 trước. 0 = tắt (server thử ở cổng khác để 0).
+    ipv6_loopback_port: int = 0
 
     # Nhận diện
     model_dir: Path = ROOT / "data" / "models"

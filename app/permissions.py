@@ -13,6 +13,8 @@ PERMISSIONS = {
     "runners.import": ("Nhập danh sách VĐV (CSV), thêm VĐV thủ công, xoá VĐV thêm nhầm", "Vận động viên"),
     "emergency": ("Xem người liên hệ khẩn cấp của VĐV (trang quầy, dashboard; mỗi lần xem ghi nhật ký)", "Vận động viên"),
     "certs": ("Ảnh giải chạy và E-certificate (mẫu, tạo chứng nhận)", "Dữ liệu"),
+    "cert.batches": ("Chứng nhận sự kiện / workshop: tạo đợt, mẫu, danh sách người nhận, tạo, tải ZIP, gửi email, "
+                     "trang tra cứu", "Chứng nhận"),
     "yb.view": ("Vào dashboard Yearbook: xem sinh viên, ảnh, thống kê", "Yearbook"),
     "yb.photos": ("Tải ảnh lên, thay ảnh, đổi tên, chuyển ảnh sang MSSV khác", "Yearbook"),
     "yb.delete": ("Xoá ảnh, khôi phục và dọn thùng rác", "Yearbook"),

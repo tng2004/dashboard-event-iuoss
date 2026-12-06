@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Chứng nhận sự kiện &amp; workshop</title>
+  <link rel="icon" href="/static/admin/iu_logo.png">
+  <link rel="stylesheet" href="/static/fonts/fonts.css">
+  <link rel="stylesheet" href="/static/admin/admin.css?v=28">
+  <link rel="stylesheet" href="/static/certs/certs.css?v=1">
+  <script src="/static/certs/certs.js?v=1" defer></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="m8.2 13.8-1.7 7.7L12 19l5.5 2.5-1.7-7.7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4M10 17h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+  </svg>
+
+  <!-- Đăng nhập (chung tài khoản và phiên với /admin, dashboard tổng) -->
+  <section id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="login-box" autocomplete="on">
+      <img class="login-logo" src="/static/admin/iu_logo.png" alt="" width="76" height="76">
+      <h1>Chứng nhận sự kiện</h1>
+      <p class="login-sub">Workshop · hội thảo · sự kiện</p>
+      <label class="field"><span>Tên đăng nhập</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-user"/></svg>
+          <input id="login-user" name="username" autocomplete="username" maxlength="64" required autocapitalize="off" spellcheck="false"></span></label>
+      <label class="field"><span>Mật khẩu</span>
+        <span class="input-ico"><svg class="ico"><use href="#i-lock"/></svg>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" maxlength="200" required></span></label>
+      <label class="check"><input id="login-remember" type="checkbox" checked> Ghi nhớ đăng nhập</label>
+      <button class="btn dark block big">Đăng nhập</button>
+      <p id="login-error" class="form-error" role="alert"></p>
+    </form>
+  </section>
+
+  <div id="app" class="cb-app" hidden>
+    <header class="appbar cb-appbar">
+      <a class="btn ghost sm hub-link" href="/" title="Tất cả sự kiện"><svg class="ico sm"><use href="#i-grid"/></svg><span>Tất cả sự kiện</span></a>
+      <button type="button" id="back" class="btn ghost sm" hidden><svg class="ico sm"><use href="#i-arrow-left"/></svg><span>Các đợt chứng nhận</span></button>
+      <div class="appbar-right">
+        <span id="who" class="muted small"></span>
+        <button type="button" id="logout" class="btn ghost sm"><svg class="ico sm"><use href="#i-logout"/></svg><span>Đăng xuất</span></button>
+      </div>
+    </header>
+
+    <main class="content cb-content">
+      <!-- Danh sách đợt -->
+      <section id="list-view" hidden>
+        <div class="page-head cb-head">
+          <div>
+            <p class="crumbs"><span>Dashboard sự kiện</span><span class="sep">/</span><span>Chứng nhận</span></p>
+            <h1>Chứng nhận sự kiện &amp; workshop</h1>
+            <p class="muted">Mỗi workshop, hội thảo hay sự kiện là một <b>đợt chứng nhận</b>: tải mẫu, nhập danh sách người nhận, tạo hàng loạt rồi tải ZIP, gửi email hoặc mở trang tra cứu.</p>
+          </div>
+          <button type="button" id="new-batch" class="btn primary"><svg class="ico sm"><use href="#i-plus"/></svg>Tạo đợt chứng nhận</button>
+        </div>
+        <div id="cb-job-global" class="card cb-job-global" hidden></div>
+        <div id="batches" class="cb-batches"></div>
+        <div id="no-batch" class="card empty" hidden>
+          <p><b>Chưa có đợt chứng nhận nào.</b></p>
+          <p class="muted">Tạo một đợt cho workshop / sự kiện của bạn, rồi tải mẫu PDF lên. Mẹo: ghi sẵn <code>{Họ tên}</code> vào đúng chỗ cần điền trong file PDF, máy sẽ tự đặt tên vào đó.</p>
+        </div>
+      </section>
+
+      <!-- Một đợt -->
+      <section id="batch-view" hidden>
+        <div class="page-head cb-head">
+          <div>
+            <p class="crumbs"><span>Chứng nhận</span><span class="sep">/</span><span id="b-crumb"></span></p>
+            <h1 id="b-name"></h1>
+            <p class="muted" id="b-desc"></p>
+          </div>
+          <div class="row cb-head-tags" id="b-tags"></div>
+        </div>
+
+        <nav class="cb-tabs" id="tabs" role="tablist" aria-label="Các bước">
+          <button type="button" role="tab" data-tab="design"><b>1</b><span>Mẫu &amp; nội dung</span></button>
+          <button type="button" role="tab" data-tab="people"><b>2</b><span>Người nhận</span></button>
+          <button type="button" role="tab" data-tab="make"><b>3</b><span>Tạo &amp; tải ZIP</span></button>
+          <button type="button" role="tab" data-tab="mail"><b>4</b><span>Gửi email</span></button>
+          <button type="button" role="tab" data-tab="share"><b>5</b><span>Trang tra cứu</span></button>
+          <button type="button" role="tab" data-tab="settings" class="cb-tab-end"><span>Cài đặt đợt</span></button>
+        </nav>
+
+        <!-- 1. Mẫu & nội dung -->
+        <div data-tab-page="design" hidden>
+          <p id="cg-pdf-warn" class="result-box err" hidden>Máy chủ chưa cài thư viện đọc PDF (pypdfium2), nên mẫu PDF chưa dùng được. Mẫu PNG/JPG dùng bình thường.</p>
+          <form id="cg-upload" class="card cg-upload" hidden>
+            <label class="drop cg-drop" id="cg-drop">
+              <input id="cg-file" type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf">
+              <svg class="ico lg"><use href="#i-upload"/></svg>
+              <strong>Kéo thả file mẫu vào đây, hoặc bấm để chọn</strong>
+              <span>PDF (khuyên dùng), PNG hoặc JPG · tối đa 40 MB</span>
+            </label>
+            <div class="cb-tip">
+              <b>Máy tự định vị chỗ ghi chữ khi nạp PDF:</b>
+              <ul>
+                <li>Ghi mã giữ chỗ vào đúng chỗ cần điền trong file thiết kế, ví dụ <code>{Họ tên}</code>, <code>{Đơn vị}</code>, <code>{Chức danh}</code> (cũng nhận <code>«Họ tên»</code>, <code>&lt;&lt;Họ tên&gt;&gt;</code>). Máy đặt chữ đúng vị trí, cỡ chữ, màu, font gần nhất rồi xoá mã khỏi mẫu; mã mới tự thành cột của danh sách người nhận.</li>
+                <li>Không có mã: máy tìm dòng chấm “……”, khoảng trống dưới câu “Chứng nhận / Certificate of…”, đường kẻ ngang, hoặc dải trống giữa trang.</li>
+              </ul>
+            </div>
+          </form>
+
+          <div id="cb-located" class="cb-located" hidden></div>
+
+          <div id="cg-editor" class="card cg-editor" hidden>
+            <div class="cg-toolbar">
+              <div class="cg-samples" role="group" aria-label="Xem thử với">
+                <span class="muted small">Xem thử:</span>
+                <button type="button" class="chip on" data-sample="first">Người đầu danh sách</button>
+                <button type="button" class="chip" data-sample="longest">Tên dài nhất</button>
+                <select id="cg-person" class="cb-person" aria-label="Xem thử với người nhận"><option value="">Chọn người nhận…</option></select>
+              </div>
+              <div class="row">
+                <button type="button" id="cg-real" class="btn ghost sm" aria-pressed="false" title="Xem ảnh do máy chủ dựng, giống hệt file tạo ra">So với bản thật</button>
+                <span id="cg-save-state" class="cg-save-state" aria-live="polite"></span>
+              </div>
+            </div>
+
+            <div id="cg-stage" class="cg-stage" tabindex="0" aria-label="Mẫu chứng nhận. Bấm vào một dòng chữ để chọn, kéo để di chuyển, kéo hai mép để đổi bề rộng, phím mũi tên để dịch từng chút.">
+              <img id="cg-img" alt="">
+              <canvas id="cg-canvas" class="cg-canvas" aria-hidden="true"></canvas>
+              <div id="cg-guide" class="cg-guide" hidden></div>
+              <div id="cg-marks" class="cg-marks"></div>
+              <div id="cg-loading" class="cg-loading" hidden>Đang tải…</div>
+              <div id="cg-real-note" class="cg-real-note" hidden>Bản thật do máy chủ dựng · bấm “So với bản thật” lần nữa để quay lại chỉnh</div>
+            </div>
+
+            <div class="cg-bar">
+              <div class="cg-tabs cb-fieldtabs" id="cg-fields" role="tablist" aria-label="Dòng chữ trên chứng nhận"></div>
+              <div class="row">
+                <label class="cb-add"><svg class="ico sm"><use href="#i-plus"/></svg><span>Thêm dòng</span>
+                  <select id="cg-add" aria-label="Thêm dòng chữ"></select></label>
+                <button type="button" id="cg-undo" class="btn ghost sm cg-undo-btn" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
+                <button type="button" id="cg-redo" class="btn ghost sm cg-undo-btn" title="Làm lại (Ctrl+Y)">↷ Làm lại</button>
+              </div>
+            </div>
+
+            <div class="cb-content-row" id="cb-content-row">
+              <label class="field cb-label"><span>Tên dòng</span><input id="cf-label" maxlength="80" autocomplete="off" placeholder="vd. Họ tên, Đơn vị, Ngày cấp"></label>
+              <label class="field cb-text"><span>Nội dung (chữ cố định và / hoặc trường {cot} từ danh sách)</span>
+                <input id="cf-text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="vd. {ho_ten} · Đơn vị: {don_vi} · TP.HCM, ngày 06/12/2026"></label>
+              <div class="cb-chips" id="cf-chips" aria-label="Chèn trường"></div>
+              <button type="button" id="cf-remove" class="btn danger sm">Xoá dòng này</button>
+            </div>
+
+            <div class="cg-controls" id="cg-controls">
+              <div class="cg-ctl cg-ctl-font">
+                <span class="cg-lbl">Font</span>
+                <div class="row nowrap">
+                  <select id="cf-font" aria-label="Font"></select>
+                  <button type="button" id="cg-font-open" class="btn ghost sm" aria-expanded="false" title="Xem các font sang trọng">Aa</button>
+                  <button type="button" id="cf-bold" class="btn ghost sm cg-tg" aria-pressed="false" title="Đậm"><b>B</b></button>
+                  <button type="button" id="cf-italic" class="btn ghost sm cg-tg" aria-pressed="false" title="Nghiêng"><i>I</i></button>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Cỡ chữ</span>
+                <div class="row nowrap">
+                  <button type="button" class="btn ghost sm icon-only" id="cf-size-dn" aria-label="Nhỏ hơn">−</button>
+                  <input id="cf-size-n" type="number" min="1" step="1" class="cg-num" aria-label="Cỡ chữ">
+                  <span class="muted small" id="cf-size-unit">pt</span>
+                  <button type="button" class="btn ghost sm icon-only" id="cf-size-up" aria-label="To hơn">+</button>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Màu</span>
+                <div class="cg-swatches" id="cg-swatches">
+                  <button type="button" data-color="#1F2A44" title="Xanh đen"></button>
+                  <button type="button" data-color="#000000" title="Đen"></button>
+                  <button type="button" data-color="#B8902B" title="Vàng đồng"></button>
+                  <button type="button" data-color="#8E1B1B" title="Đỏ đô"></button>
+                  <button type="button" data-color="#12103F" title="Tím than"></button>
+                  <button type="button" data-color="#FFFFFF" title="Trắng"></button>
+                  <label class="cg-pick" title="Chọn màu khác"><input id="cf-color" type="color"></label>
+                  <input id="cf-color-hex" class="cg-hex" maxlength="7" spellcheck="false" aria-label="Mã màu">
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Căn</span>
+                <div class="seg" id="cf-align" role="group" aria-label="Căn chữ">
+                  <button type="button" data-v="left">Trái</button><button type="button" data-v="center">Giữa</button><button type="button" data-v="right">Phải</button>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Kiểu viết</span>
+                <div class="seg" id="cf-transform" role="group" aria-label="Kiểu viết">
+                  <button type="button" data-v="none" title="Giữ nguyên như danh sách">Aa</button><button type="button" data-v="upper" title="IN HOA">AA</button><button type="button" data-v="title" title="Hoa Chữ Đầu">Hoa Đầu</button>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Hiệu ứng</span>
+                <div class="row nowrap cg-effect">
+                  <div class="seg" id="cf-effect" role="group" aria-label="Hiệu ứng chữ">
+                    <button type="button" data-v="none">Không</button><button type="button" data-v="outline">Viền</button><button type="button" data-v="shadow">Bóng</button><button type="button" data-v="sticker">Nổi</button>
+                  </div>
+                  <label class="cg-pick" id="cf-effect-c1-wrap" title="Màu viền / bóng"><input id="cf-effect-c1" type="color"></label>
+                  <label class="cg-pick" id="cf-effect-c2-wrap" title="Màu viền ngoài"><input id="cf-effect-c2" type="color"></label>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Giãn chữ</span>
+                <div class="row nowrap cg-size">
+                  <button type="button" class="btn ghost sm" id="cf-sp-dn" aria-label="Sát lại">−</button>
+                  <input id="cf-sp" type="number" min="-5" max="50" step="1" title="Khoảng cách thêm giữa các ký tự, % cỡ chữ">
+                  <span class="muted small">%</span>
+                  <button type="button" class="btn ghost sm" id="cf-sp-up" aria-label="Giãn ra">+</button>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Vị trí (% trang)</span>
+                <div class="row nowrap cg-pos">
+                  <label>X<input id="cf-x" type="number" min="0" max="100" step="0.1"></label>
+                  <label>Y<input id="cf-y" type="number" min="0" max="100" step="0.1"></label>
+                  <label title="Bề rộng tối đa: chữ dài hơn tự thu nhỏ cho vừa">Rộng<input id="cf-maxw" type="number" min="5" max="100" step="1"></label>
+                </div>
+              </div>
+              <div class="cg-ctl">
+                <span class="cg-lbl">Sắp xếp</span>
+                <div class="row nowrap">
+                  <button type="button" id="cf-center" class="btn ghost sm">Giữa trang</button>
+                  <button type="button" id="cf-lineup" class="btn ghost sm" title="Các dòng khác thẳng hàng và căn lề giống dòng này">Thẳng hàng các dòng</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="cg-font-pop" class="cg-font-pop" hidden>
+              <div class="cg-font-pop-head"><b>Font sang trọng</b><button type="button" id="cg-font-close" class="btn ghost sm">Đóng</button></div>
+              <div id="cg-font-gallery" class="cg-font-gallery" role="listbox" aria-label="Chọn font sang trọng"></div>
+            </div>
+
+            <p class="muted small cg-tip"><b>Bấm vào chữ</b> trên mẫu để chọn dòng · <b>kéo</b> để di chuyển · <b>kéo hai mép</b> đổi bề rộng, chữ dài tự thu nhỏ · phím mũi tên dịch từng chút (Shift: nhanh) · Ctrl+Z hoàn tác. Thay đổi được lưu tự động.</p>
+            <p id="cb-unknown" class="result-box err" hidden></p>
+
+            <div class="cg-meta">
+              <span class="muted small" id="cg-info"></span>
+              <span class="row">
+                <label class="cg-out"><span class="muted small">Xuất</span>
+                  <select id="cg-output"><option value="pdf">PDF (khuyên dùng)</option><option value="png">PNG</option><option value="jpg">JPG</option></select></label>
+                <button type="button" id="cg-sample-dl" class="btn ghost sm"><svg class="ico sm"><use href="#i-download"/></svg>Tải bản thử</button>
+                <label class="btn ghost sm cg-filebtn" title="Đổi mẫu, tự định vị lại theo mã giữ chỗ"><svg class="ico sm"><use href="#i-upload"/></svg>Đổi mẫu<input id="cg-replace" type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"></label>
+                <button type="button" id="cg-delete" class="btn danger sm">Xoá mẫu</button>
+              </span>
+            </div>
+            <p class="muted small" id="cg-output-hint"></p>
+            <details class="cg-more">
+              <summary>Font riêng (.ttf)</summary>
+              <div class="cg-fonts">
+                <p class="muted small">Tải font .ttf có đủ dấu tiếng Việt, ví dụ font của bộ nhận diện thương hiệu. Font dùng chung cho mọi đợt.</p>
+                <label class="btn ghost sm cg-filebtn"><svg class="ico sm"><use href="#i-upload"/></svg>Tải font .ttf<input id="cg-font-file" type="file" accept=".ttf,font/ttf"></label>
+                <ul id="cg-font-list" class="cg-font-list"></ul>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <!-- 2. Người nhận -->
+        <div data-tab-page="people" hidden>
+          <div class="card cb-cols">
+            <div class="card-head"><h3>Cột của danh sách</h3><span class="muted small">Mỗi cột dùng được trên chứng nhận và trong email dạng <code>{khoa}</code></span></div>
+            <div id="col-list" class="cb-col-list"></div>
+            <form id="col-add" class="row">
+              <input id="col-new" maxlength="80" placeholder="Thêm cột, vd. Chức danh" autocomplete="off">
+              <button class="btn ghost sm"><svg class="ico sm"><use href="#i-plus"/></svg>Thêm cột</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="toolbar cb-toolbar">
+              <label class="search"><svg class="ico"><use href="#i-search"/></svg><input id="rp-q" maxlength="100" placeholder="Tìm họ tên, email, mã…" autocomplete="off"></label>
+              <select id="rp-status" aria-label="Lọc">
+                <option value="all">Tất cả</option><option value="missing">Chưa tạo</option><option value="made">Đã tạo</option>
+                <option value="unsent">Chưa gửi email</option><option value="sent">Đã gửi email</option><option value="noemail">Thiếu email</option>
+              </select>
+              <span class="grow"></span>
+              <label class="btn primary sm cg-filebtn"><svg class="ico sm"><use href="#i-upload"/></svg>Nhập CSV / Excel<input id="rp-file" type="file" accept=".csv,.xlsx,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+              <button type="button" id="rp-add" class="btn ghost sm"><svg class="ico sm"><use href="#i-plus"/></svg>Thêm người</button>
+              <button type="button" id="rp-export" class="btn ghost sm"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
+            </div>
+            <div class="row cb-selbar" id="rp-selbar" hidden>
+              <b id="rp-selcount"></b>
+              <button type="button" id="rp-sel-make" class="btn ghost sm">Tạo chứng nhận</button>
+              <button type="button" id="rp-sel-zip" class="btn ghost sm">Tải ZIP</button>
+              <button type="button" id="rp-sel-mail" class="btn ghost sm">Gửi email</button>
+              <button type="button" id="rp-sel-del" class="btn danger sm">Xoá</button>
+              <button type="button" id="rp-sel-clear" class="btn ghost sm">Bỏ chọn</button>
+            </div>
+            <div class="table-wrap">
+              <table class="table hover cb-table">
+                <thead id="rp-head"></thead>
+                <tbody id="rp-body"></tbody>
+              </table>
+            </div>
+            <div class="pager"><button type="button" id="rp-prev" class="btn ghost sm">‹ Trước</button><span id="rp-page" class="muted"></span><button type="button" id="rp-next" class="btn ghost sm">Sau ›</button></div>
+            <p class="muted small">Nhập lại file thì người đã có (cùng email; không có email thì cùng họ tên) được cập nhật, không tạo trùng. Mỗi người có một <b>mã tra cứu</b> 8 ký tự để tự tra cứu chứng nhận.</p>
+          </div>
+        </div>
+
+        <!-- 3. Tạo & tải -->
+        <div data-tab-page="make" hidden>
+          <form id="mk-form" class="card cg-gen">
+            <div class="cg-gen-main">
+              <div class="cg-counts">
+                <div><b id="mk-made">0</b><span>đã tạo</span></div>
+                <div><b id="mk-missing">0</b><span>chưa tạo</span></div>
+                <div><b id="mk-total">0</b><span>người nhận</span></div>
+              </div>
+              <div class="bar"><i id="mk-bar"></i></div>
+              <p class="muted small" id="mk-sub"></p>
+            </div>
+            <div class="cg-gen-actions">
+              <button class="btn primary cg-go" id="mk-start"><svg class="ico sm"><use href="#i-award"/></svg><span id="mk-start-text">Tạo chứng nhận</span></button>
+              <button type="button" id="mk-stop" class="btn ghost" hidden>Dừng</button>
+            </div>
+            <div id="mk-job" class="cg-job" hidden>
+              <div class="bar lime"><i id="mk-job-bar"></i></div>
+              <p id="mk-job-text"></p>
+              <ul id="mk-job-errors" class="cg-errors"></ul>
+            </div>
+            <details class="cg-more">
+              <summary>Tuỳ chọn (tạo lại sau khi sửa mẫu, gỡ chứng nhận đã tạo)</summary>
+              <div class="cg-scope">
+                <label class="check"><input type="radio" name="mk-scope" value="missing" checked><span><b>Chỉ người chưa có chứng nhận</b></span></label>
+                <label class="check"><input type="radio" name="mk-scope" value="all"><span><b>Tạo lại cho tất cả</b> (dùng sau khi đổi mẫu, vị trí chữ hoặc sửa danh sách)</span></label>
+              </div>
+              <button type="button" id="mk-remove" class="btn danger sm">Gỡ toàn bộ chứng nhận đã tạo</button>
+            </details>
+            <p class="muted small">Chạy nền trên máy chủ, có thể rời trang. Sửa thông tin một người thì bấm “Tạo” ở dòng của người đó (bảng Người nhận) để tạo lại.</p>
+          </form>
+          <div class="card cb-zip">
+            <div class="card-head"><h3>Tải tất cả về máy</h3></div>
+            <p class="muted">Một file ZIP gồm mọi chứng nhận đã tạo, đặt tên <code>001 - Họ tên.pdf</code> theo thứ tự danh sách.</p>
+            <div class="row">
+              <button type="button" id="mk-zip" class="btn primary"><svg class="ico sm"><use href="#i-download"/></svg>Tải ZIP</button>
+              <button type="button" id="mk-csv" class="btn ghost"><svg class="ico sm"><use href="#i-file"/></svg>Danh sách kèm link tải (CSV)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Email -->
+        <div data-tab-page="mail" hidden>
+          <div class="cb-mail">
+            <div class="card">
+              <div class="card-head"><h3>Mẫu email</h3><button type="button" id="ml-reset" class="btn ghost sm">Khôi phục mẫu mặc định</button></div>
+              <label class="field"><span>Tiêu đề</span><input id="ml-subject" maxlength="300" autocomplete="off"></label>
+              <label class="field"><span>Nội dung</span><textarea id="ml-body" rows="11" maxlength="20000"></textarea></label>
+              <div class="cg-chips" id="ml-fields" aria-label="Chèn trường"></div>
+              <label class="check"><input type="checkbox" id="ml-attach"><span>Đính kèm file chứng nhận trong email</span></label>
+              <label class="check"><input type="checkbox" id="ml-noreply"><span><b>Không nhận phản hồi</b> (Reply-To tới địa chỉ no-reply, kèm dòng nhắc cuối thư)</span></label>
+              <label class="field" id="ml-noreply-field"><span>Địa chỉ no-reply (để trống = no-reply@tên miền gửi)</span><input id="ml-noreply-to" type="email" maxlength="200" autocomplete="off"></label>
+              <p id="ml-url-warn" class="muted small" hidden>Chưa đặt PUBLIC_URL trong .env nên {link} và {link_tai} sẽ để trống.</p>
+              <div class="row"><button type="button" id="ml-save" class="btn primary">Lưu mẫu email</button><span id="ml-dirty" class="tag warn" hidden>Chưa lưu</span></div>
+              <div class="cm-preview">
+                <p class="muted small">Xem trước (dữ liệu mẫu)</p>
+                <p class="cm-subj" id="ml-prev-subject"></p>
+                <div class="cm-text" id="ml-prev-text"></div>
+              </div>
+            </div>
+            <div class="cb-mail-side">
+              <div class="card">
+                <div class="card-head"><h3>Máy chủ gửi (SMTP)</h3></div>
+                <p id="ml-smtp" class="cm-status"></p>
+                <div class="row cm-test">
+                  <input id="ml-test-to" type="email" maxlength="200" placeholder="Email nhận thử" autocomplete="email">
+                  <button type="button" id="ml-test" class="btn ghost">Gửi thử</button>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h3>Gửi cho người nhận</h3></div>
+                <div class="cm-counts">
+                  <div><b id="ml-c-sent">0</b><span>đã gửi</span></div>
+                  <div><b id="ml-c-unsent">0</b><span>chưa gửi</span></div>
+                  <div><b id="ml-c-noemail">0</b><span>thiếu email</span></div>
+                </div>
+                <div class="cg-scope">
+                  <label class="check"><input type="radio" name="ml-scope" value="unsent" checked><span>Người <b>chưa gửi</b> (hoặc đã gửi bản cũ)</span></label>
+                  <label class="check"><input type="radio" name="ml-scope" value="all"><span><b>Gửi lại</b> cho tất cả</span></label>
+                </div>
+                <div class="row"><button type="button" id="ml-send" class="btn primary"><svg class="ico sm"><use href="#i-mail"/></svg>Gửi email</button><button type="button" id="ml-stop" class="btn ghost" hidden>Dừng</button></div>
+                <div id="ml-job" class="cg-job" hidden>
+                  <div class="bar lime"><i id="ml-job-bar"></i></div>
+                  <p id="ml-job-text"></p>
+                  <ul id="ml-job-errors" class="cg-errors"></ul>
+                </div>
+                <p class="muted small">Chỉ gửi cho người đã có chứng nhận và có email. Gửi chậm khoảng 1 email/giây; Gmail cho phép khoảng 500 email/ngày.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Trang tra cứu -->
+        <div data-tab-page="share" hidden>
+          <div class="card cb-share">
+            <div class="card-head"><h3>Trang tra cứu công khai</h3>
+              <label class="check"><input type="checkbox" id="sh-public"><span><b>Mở</b> trang tra cứu</span></label></div>
+            <p class="muted">Người nhận vào trang này, nhập email hoặc mã tra cứu để xem và tải chứng nhận của mình. Link trong email ({link}) dẫn tới trang này.</p>
+            <label class="field"><span>Tra cứu bằng</span><select id="sh-lookup"></select></label>
+            <div class="cb-link">
+              <input id="sh-url" readonly aria-label="Link trang tra cứu">
+              <button type="button" id="sh-copy" class="btn ghost sm"><svg class="ico sm"><use href="#i-copy"/></svg>Chép link</button>
+              <a id="sh-open" class="btn ghost sm" target="_blank" rel="noopener"><svg class="ico sm"><use href="#i-external"/></svg>Mở</a>
+            </div>
+            <p id="sh-note" class="muted small"></p>
+          </div>
+        </div>
+
+        <!-- Cài đặt -->
+        <div data-tab-page="settings" hidden>
+          <form id="st-form" class="card cb-settings">
+            <div class="card-head"><h3>Thông tin đợt</h3></div>
+            <label class="field"><span>Tên đợt / sự kiện (dùng trong email: {ten_dot})</span><input id="st-name" maxlength="200" required></label>
+            <label class="field"><span>Mô tả (hiện trên trang tra cứu)</span><textarea id="st-desc" rows="3" maxlength="2000"></textarea></label>
+            <div class="row"><button class="btn primary">Lưu</button></div>
+          </form>
+          <div class="card cb-danger">
+            <div class="card-head"><h3>Xoá đợt</h3></div>
+            <p class="muted">Xoá mẫu, danh sách người nhận và mọi chứng nhận đã tạo của đợt này. Link đã gửi qua email sẽ không mở được nữa. Không hoàn tác được.</p>
+            <button type="button" id="st-delete" class="btn danger">Xoá đợt chứng nhận này</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Tạo đợt -->
+  <dialog id="nb-dialog" class="dialog small">
+    <form id="nb-form" method="dialog">
+      <div class="dialog-head"><h3>Tạo đợt chứng nhận</h3><button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button></div>
+      <div class="dialog-body">
+        <label class="field"><span>Tên workshop / sự kiện</span><input id="nb-name" maxlength="200" required placeholder="vd. Workshop Kỹ năng mềm 12/2026"></label>
+        <label class="field"><span>Mô tả (tuỳ chọn)</span><textarea id="nb-desc" rows="2" maxlength="2000"></textarea></label>
+        <label class="field"><span>Dùng lại mẫu của đợt khác (tuỳ chọn)</span><select id="nb-copy"><option value="">Không, bắt đầu từ đầu</option></select></label>
+      </div>
+      <div class="dialog-foot"><button class="btn primary" value="ok">Tạo đợt</button><button type="button" class="btn ghost" data-close>Huỷ</button></div>
+    </form>
+  </dialog>
+
+  <!-- Người nhận -->
+  <dialog id="rc-dialog" class="dialog">
+    <form id="rc-form" method="dialog">
+      <div class="dialog-head"><h3 id="rc-title">Người nhận</h3><button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button></div>
+      <div class="dialog-body"><div id="rc-fields" class="cg-grid"></div><p id="rc-meta" class="muted small"></p></div>
+      <div class="dialog-foot"><button class="btn primary" value="ok">Lưu</button><button type="button" class="btn ghost" data-close>Huỷ</button></div>
+    </form>
+  </dialog>
+
+  <!-- Nhập danh sách: xem trước -->
+  <dialog id="im-dialog" class="dialog">
+    <form id="im-form" method="dialog">
+      <div class="dialog-head"><h3>Nhập danh sách người nhận</h3><button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button></div>
+      <div class="dialog-body">
+        <p id="im-summary"></p>
+        <div class="table-wrap short"><table class="table"><thead id="im-head"></thead><tbody id="im-body"></tbody></table></div>
+        <ul id="im-errors" class="cg-errors"></ul>
+        <label class="check"><input type="checkbox" id="im-replace"><span><b>Thay toàn bộ</b> danh sách hiện có (xoá cả chứng nhận đã tạo). Bỏ chọn = thêm mới và cập nhật người đã có.</span></label>
+      </div>
+      <div class="dialog-foot"><button class="btn primary" value="ok">Nhập</button><button type="button" class="btn ghost" data-close>Huỷ</button></div>
+    </form>
+  </dialog>
+
+  <!-- Xem chứng nhận -->
+  <div id="cv-viewer" class="pf-viewer cv-viewer" hidden role="dialog" aria-modal="true" aria-label="Xem chứng nhận">
+    <img id="cv-img" alt="">
+    <div class="cv-bar"><span id="cv-cap"></span>
+      <span class="cv-actions"><button type="button" id="cv-dl" class="btn ghost sm">Tải file</button></span></div>
+    <p id="cv-loading" class="cv-loading" hidden>Đang dựng ảnh…</p>
+    <button type="button" id="cv-close" class="btn ghost pf-close">Đóng ✕</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

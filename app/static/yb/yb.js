@@ -871,6 +871,7 @@ async function viewCeremony() {
     guard(async () => { await api("/ceremony/search", { method: "PUT", json: { on } }); rerender(); }, on ? "Đã mở tìm ảnh." : "Đã tắt tìm ảnh.");
   };
   return [
+    ...matchSection(),
     h("div", { class: "stats" },
       stat("Ảnh đã nhận diện", num(e.photos), `mới nhất ${dt(e.last_photo_at)}`),
       stat("Khuôn mặt", num(e.faces), e.photos ? `~${(e.faces / e.photos).toFixed(1)} mặt mỗi ảnh` : ""),
@@ -886,6 +887,100 @@ async function viewCeremony() {
       ? h("div", { class: "tbl-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "File"), h("th", {}, "Lỗi"))), h("tbody", {}, d.errors.map((x) => h("tr", {}, h("td", { class: "mono" }, x.path), h("td", { class: "small" }, x.error || ""))))))
       : h("p", { class: "muted" }, "Không có ảnh lỗi.")),
   ];
+}
+
+/* Khớp ảnh kỷ yếu với ảnh buổi lễ: quét khuôn mặt chạy nền trên máy chủ (app/yb_match.py) */
+function matchSection() {
+  const st = { q: "", status: "all", page: 1 };
+  const statsBox = h("div", { class: "stats" });
+  const jobBox = h("div", { class: "match-job" });
+  const tbody = h("tbody");
+  const info = h("span", { class: "muted" });
+  const pager = h("div", { class: "pager" });
+  const detail = h("div", { class: "card", hidden: true });
+  let timer = null;
+
+  const run = async (mssv) => {
+    const all = !mssv;
+    if (all && !await confirmBox("Quét lại toàn bộ?", "Nhận diện khuôn mặt trong ảnh kỷ yếu của mọi sinh viên rồi tìm trong ảnh buổi lễ. Kết quả cũ của từng sinh viên được thay bằng kết quả mới. Chạy nền vài phút, có thể đóng trang.", "Bắt đầu quét")) return;
+    await guard(async () => { await api("/ceremony/matches/run", { method: "POST", json: { mssv: all ? [] : [mssv] } }); await load(); },
+      all ? "Đã bắt đầu quét." : `Đang quét lại ${mssv}…`);
+  };
+
+  const showPhotos = async (r) => {
+    const d = await api("/ceremony/matches/" + encodeURIComponent(r.mssv));
+    detail.hidden = false;
+    detail.replaceChildren(
+      h("div", { class: "card-head" }, h("h3", {}, `${d.mssv} · ${d.name || "—"}: ${num(d.photos.length)} ảnh buổi lễ`), h("span", { class: "sp" }),
+        h("button", { class: "btn sm ghost", onclick: () => { detail.hidden = true; } }, "Đóng")),
+      d.photos.length ? h("div", { class: "photos" }, d.photos.map((x) => h("div", { class: "ph" },
+        h("button", { class: "img", type: "button", onclick: () => openLb(`/ceremony/matched-photo/${x.id}?size=p`, `${d.mssv} · ${x.name} · độ giống ${Math.round(x.score * 100)}%`) },
+          lazyImg(`/ceremony/matched-photo/${x.id}?size=t`, x.name)),
+        h("div", { class: "cap" }, h("b", {}, x.name), `Độ giống ${Math.round(x.score * 100)}%`))))
+        : h("p", { class: "empty" }, "Không tìm thấy ảnh buổi lễ nào có sinh viên này."));
+    detail.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const drawJob = (j) => {
+    if (j.state === "running") {
+      jobBox.replaceChildren(h("p", {}, h("b", {}, `Đang quét (${j.scope}): ${num(j.done)}/${num(j.total)} sinh viên`),
+        ` · ${num(j.matched)} có ảnh · ${num(j.no_match)} không thấy · ${num(j.no_face)} không nhận ra mặt · ${num(j.failed)} lỗi`),
+        h("div", { class: "progress" }, barFill(pct(j.done, j.total))),
+        can("yb.ceremony") ? h("div", { class: "row" }, h("button", { class: "btn sm ghost danger", onclick: () => guard(async () => { await api("/ceremony/matches/cancel", { method: "POST" }); await load(); }, "Đã yêu cầu dừng.") }, "Dừng")) : null);
+      return;
+    }
+    const last = j.last;
+    const lines = [];
+    if (j.state && j.state !== "idle") lines.push(h("p", { class: "small" }, `Đợt vừa chạy (${j.scope}): ${{ done: "xong", cancelled: "đã dừng", error: "lỗi" }[j.state] || j.state}, ${num(j.done)}/${num(j.total)} sinh viên, ${num(j.matched)} có ảnh.`));
+    lines.push(h("p", { class: "muted small" }, last
+      ? `Quét toàn bộ gần nhất: ${dt(last.at)} (${last.by}) · ${num(last.matched)}/${num(last.total)} sinh viên có ảnh buổi lễ · ${num(last.no_face)} ảnh kỷ yếu không nhận ra mặt · ${num(last.failed)} lỗi.`
+      : "Chưa quét toàn bộ lần nào."));
+    if (j.errors && j.errors.length) lines.push(h("details", {}, h("summary", {}, `${num(j.errors.length)} lỗi`), h("ul", { class: "log-list" }, j.errors.map((e) => h("li", {}, e)))));
+    jobBox.replaceChildren(...lines);
+  };
+
+  const load = async () => {
+    clearTimeout(timer);
+    const d = await api("/ceremony/matches?" + new URLSearchParams({ q: st.q, status: st.status, page: st.page }));
+    const s = d.stats;
+    statsBox.replaceChildren(
+      stat("Sinh viên có ảnh kỷ yếu", num(s.students)),
+      stat("Đã thấy trong ảnh buổi lễ", num(s.matched), `${pct(s.matched, s.students)}%`, { bar: pct(s.matched, s.students) }),
+      stat("Chưa thấy", num(s.none), "không khớp hoặc chưa quét", { warn: false }),
+      stat("Ảnh buổi lễ đã khớp", num(s.ceremony_photos), `${num(s.photos)} lượt sinh viên – ảnh`));
+    drawJob(d.job);
+    const pages = Math.max(1, Math.ceil(d.total / d.size));
+    info.textContent = `${num(d.total)} sinh viên`;
+    tbody.replaceChildren(...(d.items.length ? d.items.map((r) => h("tr", {},
+      h("td", {}, h("a", { class: "mono", href: "#/sinh-vien/" + r.mssv }, r.mssv)), h("td", {}, r.name || "—"),
+      h("td", { class: "num" }, num(r.yb_photos)),
+      h("td", { class: "num" }, r.matches ? h("b", {}, num(r.matches)) : h("span", { class: "badge warn" }, "0")),
+      h("td", { class: "small" }, r.matched_at ? dt(r.matched_at) : "—"),
+      h("td", {}, h("div", { class: "row" },
+        r.matches ? h("button", { class: "btn sm", onclick: () => guard(() => showPhotos(r)) }, "Xem ảnh") : null,
+        can("yb.ceremony") ? h("button", { class: "btn sm ghost", disabled: d.job.state === "running", onclick: () => run(r.mssv) }, "Quét lại") : null))))
+      : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Không có sinh viên nào."))]));
+    pager.replaceChildren(h("button", { class: "btn sm", disabled: st.page <= 1, onclick: () => { st.page--; guard(load); } }, "‹ Trước"), `Trang ${st.page}/${pages}`,
+      h("button", { class: "btn sm", disabled: st.page >= pages, onclick: () => { st.page++; guard(load); } }, "Sau ›"));
+    if (d.job.state === "running") timer = setTimeout(() => { if (card.isConnected) guard(load); }, 3000);
+  };
+
+  const status = h("select", { onchange: (e) => { st.status = e.target.value; st.page = 1; guard(load); } },
+    [["all", "Tất cả sinh viên"], ["matched", "Đã thấy ảnh buổi lễ"], ["none", "Chưa thấy"]].map(([v, l]) => h("option", { value: v }, l)));
+  const card = h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", {}, "Khớp ảnh kỷ yếu với ảnh buổi lễ"), h("span", { class: "sp" }),
+      can("yb.export") ? h("button", { class: "btn sm", onclick: () => guard(() => download("/ceremony/matches.csv?" + new URLSearchParams({ q: st.q, status: st.status }))) }, ico("download", "ico sm"), "Xuất CSV") : null,
+      can("yb.ceremony") ? h("button", { class: "btn sm primary", onclick: () => run() }, "Quét lại toàn bộ") : null),
+    h("p", { class: "muted small" }, "Nhận diện khuôn mặt trong ảnh kỷ yếu của từng sinh viên rồi tìm trong ảnh buổi lễ, cùng mô hình và ngưỡng với tìm ảnh bằng selfie. Kết quả chỉ xem trong dashboard này, không hiện trên trang yearbook."),
+    statsBox, jobBox,
+    h("div", { class: "toolbar" },
+      h("div", { class: "search" }, ico("search", "ico sm"), h("input", { type: "search", placeholder: "Tìm MSSV hoặc họ tên…", oninput: debounce((e) => { st.q = e.target.value.trim(); st.page = 1; guard(load); }, 300) })),
+      status, info),
+    h("div", { class: "tbl-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "MSSV"), h("th", {}, "Họ tên"), h("th", { class: "num" }, "Ảnh kỷ yếu"),
+      h("th", { class: "num" }, "Ảnh buổi lễ"), h("th", {}, "Quét lúc"), h("th", {}))), tbody)),
+    pager);
+  guard(load);
+  return [card, detail];
 }
 
 /* ================= Tra cứu & tải ảnh ================= */

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tra cứu chứng nhận</title>
+  <link rel="icon" href="/static/admin/iu_logo.png">
+  <link rel="stylesheet" href="/static/fonts/fonts.css">
+  <link rel="stylesheet" href="/static/certs/lookup.css?v=1">
+  <script src="/static/certs/lookup.js?v=1" defer></script>
+</head>
+<body>
+  <main class="lk">
+    <header class="lk-head">
+      <img src="/static/admin/iu_logo.png" alt="" width="56" height="56">
+      <p class="lk-kicker">Tra cứu chứng nhận</p>
+      <h1 id="title">Đang tải…</h1>
+      <p id="desc" class="lk-desc"></p>
+    </header>
+    <form id="form" class="lk-card" hidden>
+      <label for="q" id="q-label">Email hoặc mã tra cứu</label>
+      <div class="lk-row">
+        <input id="q" maxlength="200" autocomplete="email" required autocapitalize="off" spellcheck="false">
+        <button>Tra cứu</button>
+      </div>
+      <p id="hint" class="lk-hint"></p>
+      <p id="error" class="lk-error" role="alert"></p>
+    </form>
+    <section id="results" class="lk-results" aria-live="polite"></section>
+    <p id="closed" class="lk-card lk-closed" hidden></p>
+  </main>
+</body>
+</html>

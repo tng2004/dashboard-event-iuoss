@@ -23,7 +23,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import admin, certgen, emergency, face_models, features, permissions, proofs, runners, vision, yb_admin
+from . import admin, cert_admin, certgen, emergency, face_models, features, loopback6, permissions, proofs, runners, vision, yb_admin
 from .config import settings
 from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore, load_sessions, save_sessions
@@ -99,7 +99,10 @@ def create_app() -> FastAPI:
         saver = asyncio.create_task(save_visits_forever(state.visits))
         session_saver = asyncio.create_task(save_sessions_forever(state))
         watcher = asyncio.create_task(watch_restart_flag())
+        loopback = await loopback6.start(settings.ipv6_loopback_port)
         yield
+        if loopback is not None:
+            loopback.close()
         watcher.cancel()
         saver.cancel()
         session_saver.cancel()
@@ -122,7 +125,7 @@ def create_app() -> FastAPI:
     app.state.visits = Visits(settings.visits_file, settings.secret_key)
     app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024),
                        large_prefix="/api/yb/", large_max_bytes=settings.yb_max_upload_mb * 1024 * 1024,
-                       medium_suffixes=("/certificates/template", "/certificates/fonts"),
+                       medium_suffixes=("/certificates/template", "/certificates/fonts", "/recipients/import"),
                        medium_max_bytes=int(settings.cert_upload_mb * 1024 * 1024))
     app.add_middleware(Lanes, limit=settings.lane_limit, max_queue=settings.lane_queue, wait=settings.lane_wait,
                        cache=features.CACHE)
@@ -147,7 +150,7 @@ def create_app() -> FastAPI:
         if path == "/" and admin.is_hub(request):   # dashboard tổng: trang chọn sự kiện
             return FileResponse(STATIC / "hub" / "index.html", headers={"Cache-Control": "no-cache"})
         if settings.admin_host:
-            is_admin_path = path == "/admin" or path.startswith(("/admin/", "/api/admin/"))
+            is_admin_path = path in ("/admin", "/cert-admin") or path.startswith(("/admin/", "/api/admin/"))
             allowed = admin.admin_host_allowed(request)
             if is_admin_path and not allowed:
                 return JSONResponse({"detail": "Not Found"}, status_code=404)
@@ -169,7 +172,7 @@ def create_app() -> FastAPI:
             "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'")
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        elif request.url.path.startswith("/static/admin/"):
+        elif request.url.path.startswith(("/static/admin/", "/static/certs/")):
             # trang quản trị đổi thường xuyên: không để Cloudflare/trình duyệt giữ bản cũ hàng giờ
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -191,6 +194,8 @@ def create_app() -> FastAPI:
     app.include_router(api)
     app.include_router(admin.router)
     app.include_router(yb_admin.router)
+    app.include_router(cert_admin.router)
+    app.include_router(cert_admin.public)
     app.mount("/media", ImmutableFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     # dashboard Yearbook dùng đường dẫn tài nguyên như khi mở qua server yearbook (/admin/assets, /admin/fonts);
@@ -233,6 +238,16 @@ def create_app() -> FastAPI:
     @app.get("/admin")
     def admin_page():
         return FileResponse(STATIC / "admin" / "admin.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/cert-admin")
+    def cert_admin_page():
+        """Module Chứng nhận (đợt chứng nhận cho workshop / sự kiện khác), mở từ dashboard tổng."""
+        return FileResponse(STATIC / "certs" / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/chung-nhan/{slug}")
+    def cert_lookup_page(slug: str):
+        """Trang công khai: người nhận tra cứu chứng nhận bằng email hoặc mã tra cứu."""
+        return FileResponse(STATIC / "certs" / "lookup.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/yb-admin")
     def yearbook_admin_page():

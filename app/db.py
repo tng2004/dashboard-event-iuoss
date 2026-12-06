@@ -123,6 +123,61 @@ class RunnerMedal(Base):
     given_by: Mapped[str] = mapped_column(String(64), default="")
 
 
+class YbCeremonyMatch(Base):
+    """Ảnh buổi lễ (sự kiện YB_EVENT) có khuôn mặt khớp ảnh kỷ yếu của một sinh viên (app/yb_match.py).
+    Quét lại một MSSV thì xoá các dòng cũ của MSSV đó rồi ghi mới; xoá ảnh buổi lễ thì dòng tự mất (CASCADE)."""
+    __tablename__ = "yb_ceremony_matches"
+    __table_args__ = (MYSQL,)
+
+    mssv: Mapped[str] = mapped_column(String(20), primary_key=True)
+    photo_id: Mapped[int] = mapped_column(ForeignKey("photos.id", ondelete="CASCADE"), primary_key=True, index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    score: Mapped[float] = mapped_column(Float)   # độ giống 0..1 như tìm ảnh bằng selfie
+    matched_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class CertBatch(Base):
+    """Đợt chứng nhận (workshop, hội thảo, sự kiện khác) không gắn với VĐV (app/certbatch.py, dashboard /cert-admin).
+    `config`: JSON mẫu + các dòng chữ như certgen; `columns`: JSON [{key, label}] các cột của danh sách người nhận;
+    `mail`: JSON mẫu email riêng của đợt."""
+    __tablename__ = "cert_batches"
+    __table_args__ = (MYSQL,)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    config: Mapped[str | None] = mapped_column(Text, nullable=True)
+    columns: Mapped[str] = mapped_column(Text, default="[]")
+    mail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False)   # trang tra cứu công khai đang mở
+    lookup: Mapped[str] = mapped_column(String(16), default="any")    # email | code | any
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class CertRecipient(Base):
+    """Người nhận chứng nhận của một đợt. `data`: JSON {cột: giá trị}; `name`, `email` chép ra để tìm và sắp xếp.
+    `code`: mã tra cứu ngẫu nhiên; `cert_token`: chìa khoá link xem/tải (đổi mỗi lần tạo lại)."""
+    __tablename__ = "cert_recipients"
+    __table_args__ = (UniqueConstraint("batch_id", "code", name="uq_cert_recipient_code"), MYSQL)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("cert_batches.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str] = mapped_column(String(200), default="", index=True)
+    data: Mapped[str] = mapped_column(Text, default="{}")
+    cert_file: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    cert_token: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    made_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    mailed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    mailed_file: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    mailed_to: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class RunnerProfile(Base):
     """Thông tin thêm của VĐV (bảng riêng để bảng runners không phải ALTER TABLE).
     Số CCCD không lưu nguyên văn, chỉ lưu HMAC(SECRET_KEY) để so khi đăng nhập."""

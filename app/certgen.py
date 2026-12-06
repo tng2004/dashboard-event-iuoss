@@ -302,8 +302,9 @@ def _store(event_id: int, conf: dict | None) -> None:
             db.merge(AppSetting(key=_key(event_id), value=json.dumps(conf, ensure_ascii=False)))
 
 
-def set_template(event_id: int, data: bytes, filename: str) -> dict:
-    """Lưu mẫu mới (thay mẫu cũ). Giữ bố cục đã chỉnh nếu có."""
+def prepare_template(data: bytes, filename: str) -> tuple[bytes, str, dict]:
+    """Kiểm tra file mẫu. Trả về (nội dung lưu, đuôi file, thông tin: kind, width, height, pages, source_dpi).
+    Ảnh được chuyển thành PNG nền trắng (bỏ EXIF xoay); PDF giữ nguyên."""
     suffix = Path(filename or "").suffix.lower()
     kind = TEMPLATE_TYPES.get(suffix)
     if not kind:
@@ -344,11 +345,17 @@ def set_template(event_id: int, data: bytes, filename: str) -> dict:
             finally:
                 pdf.close()
         stored, ext, source_dpi = data, ".pdf", 72
+    return stored, ext, {"kind": kind, "width": round(width, 2), "height": round(height, 2), "pages": pages,
+                         "source_dpi": source_dpi}
+
+
+def set_template(event_id: int, data: bytes, filename: str) -> dict:
+    """Lưu mẫu mới (thay mẫu cũ). Giữ bố cục đã chỉnh nếu có."""
+    stored, ext, info = prepare_template(data, filename)
     old = load_config(event_id)
     conf = dict(old or {})
     conf.update({
-        "template": f"tpl-{secrets.token_hex(8)}{ext}", "name": Path(filename).name[:200], "kind": kind,
-        "width": round(width, 2), "height": round(height, 2), "pages": pages, "source_dpi": source_dpi,
+        "template": f"tpl-{secrets.token_hex(8)}{ext}", "name": Path(filename).name[:200], **info,
         "updated_at": datetime.now().replace(microsecond=0).isoformat(),
     })
     conf.setdefault("output", "pdf")

@@ -158,3 +158,72 @@ def test_viewer_permissions(client):
                        headers=h).status_code == 403
     assert client.get("/api/yb/admins", headers=h).status_code == 403
     assert client.get("/api/yb/overview", headers=h).status_code == 200
+
+
+def test_ceremony_matching(client, monkeypatch):
+    """Khớp ảnh kỷ yếu với ảnh buổi lễ: chạy nền, ghi yb_ceremony_matches, xem / xuất CSV / ảnh thu nhỏ; quyền."""
+    import time
+
+    from app import yb_match
+    from app.db import Event, Photo
+
+    h = login(client, "ybmanager")
+    for mssv in ("ITITIU21009", "ITITIU21008"):
+        client.post("/api/yb/photos", data={"mssv": mssv}, files=[("files", (f"{mssv}_a.jpg", jpeg(), "image/jpeg"))], headers=h)
+    with database.SessionLocal.begin() as db:
+        event = db.scalar(select(Event).where(Event.slug == settings.yb_event))
+        if event is None:
+            event = Event(slug=settings.yb_event, name="Lễ tốt nghiệp", kind="graduation", source_dir=str(_TMP / "le"))
+            db.add(event)
+            db.flush()
+        photo = Photo(event_id=event.id, rel_path="buoi-sang/IMG_0001.jpg", path_hash="le-1", file_size=1, mtime_ns=1,
+                      token="tokenlemot0000000000000000000001", status="done")
+        db.add(photo)
+        db.flush()
+        pid, eid = photo.id, event.id
+    (settings.media_dir / str(eid)).mkdir(parents=True, exist_ok=True)
+    (settings.media_dir / str(eid) / "tokenlemot0000000000000000000001_t.jpg").write_bytes(jpeg())
+
+    class Index:   # chỉ mục khuôn mặt giả: mã của ITITIU21009 khớp ảnh buổi lễ
+        def search(self, event_id, queries, threshold, tolerance, mode):
+            assert event_id == eid and mode == "any"
+            return [(pid, 0.91, [0])] if queries == [b"mat-21009"] else []
+
+    monkeypatch.setattr(yb_match, "_encode", lambda pool, mssv, name: {"ITITIU21009": b"mat-21009"}.get(mssv, b"khac"))
+    monkeypatch.setattr(client.app.state, "pool", None, raising=False)
+    monkeypatch.setattr(client.app.state, "index", Index(), raising=False)
+
+    viewer = login(client, "ybviewer")
+    assert client.post("/api/yb/ceremony/matches/run", json={}, headers=viewer).status_code == 403
+    r = client.post("/api/yb/ceremony/matches/run", json={}, headers=h)
+    assert r.status_code == 200, r.text
+    for _ in range(100):
+        if yb_match.status()["state"] != "running":
+            break
+        time.sleep(0.05)
+    job = yb_match.status()
+    assert job["state"] == "done" and job["matched"] == 1 and job["last"]["matched"] == 1
+
+    data = client.get("/api/yb/ceremony/matches?status=matched", headers=viewer).json()
+    assert [(i["mssv"], i["matches"]) for i in data["items"]] == [("ITITIU21009", 1)]
+    assert data["stats"]["matched"] == 1 and data["stats"]["ceremony_photos"] == 1
+    assert "ITITIU21008" in [i["mssv"] for i in client.get("/api/yb/ceremony/matches?status=none", headers=h).json()["items"]]
+    got = client.get("/api/yb/ceremony/matches/ititiu21009", headers=h).json()
+    assert [p["name"] for p in got["photos"]] == ["IMG_0001.jpg"]
+    img = client.get(f"/api/yb/ceremony/matched-photo/{pid}", headers=viewer)
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/yb/ceremony/matched-photo/{pid}?size=p", headers=h).status_code == 404   # chưa có bản xem trước
+    assert client.get(f"/api/yb/ceremony/matches.csv", headers=viewer).status_code == 403
+    csv_text = client.get("/api/yb/ceremony/matches.csv?status=matched", headers=h).content.decode("utf-8-sig")
+    assert "ITITIU21009" in csv_text and "IMG_0001.jpg" in csv_text
+
+    # quét lại một sinh viên: không còn khớp thì kết quả cũ bị thay
+    monkeypatch.setattr(yb_match, "_encode", lambda pool, mssv, name: None)
+    assert client.post("/api/yb/ceremony/matches/run", json={"mssv": ["ITITIU21009"]}, headers=h).json()["total"] == 1
+    for _ in range(100):
+        if yb_match.status()["state"] != "running":
+            break
+        time.sleep(0.05)
+    assert yb_match.status()["no_face"] == 1
+    assert client.get("/api/yb/ceremony/matches/ITITIU21009", headers=h).json()["photos"] == []
+    assert yb_match.status()["last"]["matched"] == 1   # quét chọn lọc không ghi đè "lần quét toàn bộ gần nhất"

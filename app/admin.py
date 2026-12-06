@@ -298,7 +298,16 @@ def hub(request: Request, admin: AdminUser = Depends(get_admin)):
                             students=len(refs), missing=len(set(refs) - owners))
         except Exception as exc:   # DB yearbook tắt / chưa cấu hình: thẻ vẫn hiện, báo lỗi
             yearbook.update(ok=False, error=str(exc)[:200] or exc.__class__.__name__)
-    return {"me": admin_json(admin), "events": stats, "yearbook": yearbook,
+    certificates = None
+    if have & {"cert.batches", "admins"}:
+        from . import certbatch
+        batches = certbatch.list_batches()
+        certificates = {"url": "/cert-admin", "batches": len(batches),
+                        "recipients": sum(b["recipients"] for b in batches), "made": sum(b["made"] for b in batches),
+                        "mailed": sum(b["mailed"] for b in batches), "public": sum(1 for b in batches if b["is_public"]),
+                        "latest": [{"name": b["name"], "recipients": b["recipients"], "made": b["made"]}
+                                   for b in batches[:3]]}
+    return {"me": admin_json(admin), "events": stats, "yearbook": yearbook, "certificates": certificates,
             "public_url": settings.public_url.rstrip("/") or None,
             "hosts": {"admin": settings.admin_host or None, "hub": settings.hub_host or None}}
 
@@ -1429,7 +1438,7 @@ def cert_runners(event: Event = Depends(admin_event), q: str = "", status: CertR
     return {"items": shown, "total": len(items), "page": page, "pages": pages}
 
 
-@router.post("/certificates/fonts", dependencies=[Depends(need("certs"))])
+@router.post("/certificates/fonts", dependencies=[Depends(need("certs", "cert.batches"))])
 async def cert_upload_font(admin: AdminUser = Depends(get_admin), file: UploadFile = File()):
     try:
         font = certgen.save_font(await file.read(), file.filename or "")
@@ -1439,7 +1448,7 @@ async def cert_upload_font(admin: AdminUser = Depends(get_admin), file: UploadFi
     return {"font": font, "fonts": certgen.list_fonts()}
 
 
-@router.get("/certificates/fonts/{key}/sample", dependencies=[Depends(need("certs"))])
+@router.get("/certificates/fonts/{key}/sample", dependencies=[Depends(need("certs", "cert.batches"))])
 def cert_font_sample(key: str):
     try:
         data = certgen.font_sample(key)
@@ -1448,7 +1457,7 @@ def cert_font_sample(key: str):
     return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
-@router.get("/certificates/fonts/{key}/file", dependencies=[Depends(need("certs"))])
+@router.get("/certificates/fonts/{key}/file", dependencies=[Depends(need("certs", "cert.batches"))])
 def cert_font_file(key: str):
     try:
         data, ascent, descent = certgen.font_file(key)
@@ -1478,7 +1487,7 @@ def cert_sample(event: Event = Depends(admin_event), bib: str = "", longest: boo
     return {"values": {k: values.get(k, "") for k in certgen.FIELD_KEYS}, "bib": name}
 
 
-@router.delete("/certificates/fonts/{name}", dependencies=[Depends(need("certs"))])
+@router.delete("/certificates/fonts/{name}", dependencies=[Depends(need("certs", "cert.batches"))])
 def cert_delete_font(name: str, admin: AdminUser = Depends(get_admin)):
     if not certgen.delete_font(name):
         raise HTTPException(404, "Không tìm thấy font.")

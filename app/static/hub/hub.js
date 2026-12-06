@@ -144,22 +144,50 @@ function eventCard(e, publicUrl) {
       el("a", { class: "btn ghost", href: site, target: "_blank", rel: "noopener", title: "Trang người dùng" }, icon("external", "ico sm"), "Trang")));
 }
 
-function yearbookCard(y) {
-  const body = y.ok
-    ? el("dl", { class: "stats" },
-      stat("Ảnh", n(y.photos)), stat("Sinh viên có ảnh", n(y.owners)),
-      stat("Sinh viên trong danh sách", n(y.students)), stat("Chưa có ảnh", n(y.missing)))
-    : el("p", { class: "note", text: `Chưa đọc được dữ liệu Yearbook: ${y.error}` });
+/* Lễ tốt nghiệp và Yearbook là một (không liên quan giải chạy): một thẻ, mở dashboard Yearbook,
+   trong đó có cả ảnh buổi lễ (sự kiện YB_EVENT). */
+function yearbookCard(y, ceremony) {
+  const stats = y.ok
+    ? [stat("Ảnh kỷ yếu", n(y.photos)), stat("Sinh viên có ảnh", n(y.owners), `/ ${n(y.students)}`),
+      stat("Chưa có ảnh", n(y.missing))]
+    : [];
+  if (ceremony) stats.push(stat("Ảnh buổi lễ", n(ceremony.photos), ceremony.faces ? `${n(ceremony.faces)} khuôn mặt` : ""));
+  const tags = [el("span", { class: `tag ${y.ok ? "ok" : "err"}`, text: y.ok ? "Yearbook đang hoạt động" : "Lỗi kết nối Yearbook" })];
+  if (ceremony) tags.push(el("span", { class: `tag ${ceremony.is_active ? "ok" : "off"}`,
+    text: ceremony.is_active ? "Tìm ảnh buổi lễ: đang mở" : "Tìm ảnh buổi lễ: đã đóng" }));
   return el("article", { class: "card" },
     el("div", { class: "card-head" },
-      el("span", { class: "badge yearbook" }, icon("book")),
-      el("div", {}, el("h3", { text: "Yearbook Class of 2026" }), el("p", { text: "Ảnh kỷ yếu sinh viên · mã 6 số" }))),
-    el("div", { class: "tags" }, el("span", { class: `tag ${y.ok ? "ok" : "err"}`, text: y.ok ? "Đang hoạt động" : "Lỗi kết nối" })),
-    body,
+      el("span", { class: "badge yearbook" }, icon("cap")),
+      el("div", {}, el("h3", { text: "Lễ tốt nghiệp & Yearbook 2026" }),
+        el("p", { text: "Ảnh kỷ yếu sinh viên, mã 6 số, ảnh buổi lễ" }))),
+    el("div", { class: "tags" }, ...tags),
+    stats.length ? el("dl", { class: "stats" }, ...stats) : null,
+    y.ok ? null : el("p", { class: "note", text: `Chưa đọc được dữ liệu Yearbook: ${y.error}` }),
     el("div", { class: "actions" },
       el("a", { class: "btn primary", href: y.url }, "Mở dashboard", icon("arrow", "ico sm")),
       el("a", { class: "btn ghost", href: "https://yearbook.iuoss.com", target: "_blank", rel: "noopener", title: "Trang Yearbook" },
         icon("external", "ico sm"), "Trang")));
+}
+
+/* Chứng nhận sự kiện / workshop: module riêng (/cert-admin), không gắn giải chạy hay Yearbook. */
+function certCard(c) {
+  const stats = [stat("Đợt chứng nhận", n(c.batches)), stat("Người nhận", n(c.recipients)),
+    stat("Đã tạo", n(c.made), c.recipients ? `${pct(c.made, c.recipients)}%` : ""), stat("Đã gửi email", n(c.mailed))];
+  const tags = [el("span", { class: "tag info", text: "Workshop · hội thảo · sự kiện" })];
+  if (c.public) tags.push(el("span", { class: "tag ok", text: `${n(c.public)} trang tra cứu đang mở` }));
+  const latest = c.latest.length
+    ? el("p", { class: "note soft", text: "Gần đây: " + c.latest.map((b) => `${b.name} (${n(b.made)}/${n(b.recipients)})`).join(" · ") })
+    : el("p", { class: "note soft", text: "Tạo đợt chứng nhận cho workshop / sự kiện: tải mẫu PDF, nhập danh sách, tạo hàng loạt, tải ZIP, gửi email." });
+  return el("article", { class: "card" },
+    el("div", { class: "card-head" },
+      el("span", { class: "badge cert" }, icon("award")),
+      el("div", {}, el("h3", { text: "Chứng nhận sự kiện & workshop" }),
+        el("p", { text: "E-certificate theo mẫu, danh sách tuỳ ý" }))),
+    el("div", { class: "tags" }, ...tags),
+    el("dl", { class: "stats" }, ...stats),
+    latest,
+    el("div", { class: "actions" },
+      el("a", { class: "btn primary", href: c.url }, "Mở dashboard", icon("arrow", "ico sm"))));
 }
 
 async function load() {
@@ -169,13 +197,20 @@ async function load() {
   const name = data.me.full_name || data.me.username;
   $("who").textContent = `${name} · ${data.me.role}`;
   $("hello").textContent = `Xin chào, ${name}`;
-  // giải chạy trước, rồi lễ tốt nghiệp / sự kiện khác; trong mỗi nhóm sự kiện đang mở lên đầu
-  const order = { run: 0, graduation: 1 };
-  const events = [...data.events].sort((a, b) => (order[a.kind] ?? 2) - (order[b.kind] ?? 2) || b.is_active - a.is_active);
-  const cards = events.map((e) => eventCard(e, data.public_url));
-  if (data.yearbook) cards.push(yearbookCard(data.yearbook));
-  $("cards").replaceChildren(...cards);
-  $("empty").hidden = cards.length > 0;
+  // hai mảng riêng: giải chạy (dashboard /admin) và lễ tốt nghiệp + Yearbook (dashboard /yb-admin)
+  const byActive = (a, b) => b.is_active - a.is_active;
+  const ceremony = data.yearbook ? data.events.find((e) => e.yearbook_ceremony) : null;
+  const runs = data.events.filter((e) => e.kind === "run").sort(byActive);
+  const others = data.events.filter((e) => e.kind !== "run" && e !== ceremony).sort(byActive);
+  const groups = [
+    ["Giải chạy", runs.map((e) => eventCard(e, data.public_url))],
+    ["Lễ tốt nghiệp & Yearbook", data.yearbook ? [yearbookCard(data.yearbook, ceremony)] : []],
+    ["Chứng nhận", data.certificates ? [certCard(data.certificates)] : []],
+    ["Sự kiện khác", others.map((e) => eventCard(e, data.public_url))],
+  ].filter(([, cards]) => cards.length);
+  $("cards").replaceChildren(...groups.map(([title, cards]) =>
+    el("section", { class: "group" }, el("h3", { class: "group-title", text: title }), el("div", { class: "cards" }, ...cards))));
+  $("empty").hidden = groups.length > 0;
 }
 
 session = stored();

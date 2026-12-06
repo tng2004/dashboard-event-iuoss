@@ -21,10 +21,10 @@ from sqlalchemy import func, select
 
 from . import admin, features, permissions
 from . import db as database
-from . import yb_jobs
+from . import yb_jobs, yb_match
 from . import yearbook as yb
 from .config import settings
-from .db import AdminLog, AdminUser, Event, Face, Photo
+from .db import AdminLog, AdminUser, Event, Face, Photo, YbCeremonyMatch
 
 router = APIRouter(prefix="/api/yb")
 need = admin.need
@@ -641,6 +641,93 @@ def ceremony_search(body: SearchToggle, user: AdminUser = Depends(need("yb.cerem
     features.CACHE.clear()
     act(user, "bật tìm ảnh buổi lễ" if body.on else "tắt tìm ảnh buổi lễ", event.slug)
     return _ceremony_brief()
+
+
+# ---------- Khớp ảnh kỷ yếu với ảnh buổi lễ (app/yb_match.py) ----------
+
+MatchFilter = Literal["all", "matched", "none"]
+
+
+def _match_rows(q: str, status: MatchFilter) -> tuple[list[dict], dict]:
+    summary, refs, found = yb.photo_summary(), yb.refs_map(), yb_match.counts()
+    rows = []
+    for mssv, info in summary.items():   # sinh viên có ảnh kỷ yếu
+        hit = found.get(mssv, {})
+        rows.append({"mssv": mssv, "name": refs.get(mssv, {}).get("name", ""), "yb_photos": info["photos"],
+                     "matches": hit.get("matches", 0), "matched_at": hit.get("matched_at")})
+    stats = {"students": len(rows), "matched": sum(1 for r in rows if r["matches"]),
+             "photos": sum(r["matches"] for r in rows)}
+    with database.SessionLocal() as db:   # số ảnh buổi lễ khác nhau đã khớp được ít nhất một sinh viên
+        stats["ceremony_photos"] = db.scalar(select(func.count(func.distinct(YbCeremonyMatch.photo_id)))) or 0
+    stats["none"] = stats["students"] - stats["matched"]
+    needle = yb.norm_mssv(q) if q.strip() else ""
+    text = q.strip().lower()
+    if text:
+        rows = [r for r in rows if needle in r["mssv"] or text in r["name"].lower()]
+    if status == "matched":
+        rows = [r for r in rows if r["matches"]]
+    elif status == "none":
+        rows = [r for r in rows if not r["matches"]]
+    rows.sort(key=lambda r: (-r["matches"], r["mssv"]))
+    return rows, stats
+
+
+@router.get("/ceremony/matches", dependencies=[Depends(need("yb.view"))])
+def ceremony_matches(q: str = "", status: MatchFilter = "all", page: int = 1, size: int = 100):
+    rows, stats = _match_rows(q[:60], status)
+    size = max(10, min(size, 500))
+    page = max(1, page)
+    return {"stats": stats, "job": yb_match.status(), "total": len(rows), "page": page, "size": size,
+            "items": rows[(page - 1) * size: page * size]}
+
+
+@router.get("/ceremony/matches.csv")
+def ceremony_matches_csv(q: str = "", status: MatchFilter = "all", user: AdminUser = Depends(need("yb.export"))):
+    rows, _ = _match_rows(q[:60], status)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["MSSV", "Họ tên", "Ảnh kỷ yếu", "Ảnh buổi lễ khớp", "Quét lúc", "File ảnh buổi lễ"])
+    for r in rows:
+        files = " | ".join(x["name"] for x in yb_match.photos_of(r["mssv"])) if r["matches"] else ""
+        w.writerow([r["mssv"], r["name"], r["yb_photos"], r["matches"], r["matched_at"] or "", files])
+    act(user, "xuất CSV khớp ảnh buổi lễ", f"{len(rows)} sinh viên")
+    return _csv(buf, "yearbook-anh-buoi-le")
+
+
+@router.get("/ceremony/matches/{mssv}", dependencies=[Depends(need("yb.view"))])
+def ceremony_matches_of(mssv: str):
+    mssv = yb.norm_mssv(mssv)
+    return {"mssv": mssv, "name": yb.refs_map().get(mssv, {}).get("name", ""), "photos": yb_match.photos_of(mssv)}
+
+
+@router.get("/ceremony/matched-photo/{photo_id}", dependencies=[Depends(need("yb.view"))])
+def ceremony_matched_photo(photo_id: int, size: Literal["t", "p"] = "t"):
+    path = yb_match.media_file(photo_id, size)
+    if path is None:
+        raise HTTPException(404, "Không tìm thấy ảnh.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class MatchStart(BaseModel):
+    mssv: list[str] = Field(default_factory=list, max_length=2000)
+
+
+@router.post("/ceremony/matches/run")
+def ceremony_matches_run(body: MatchStart, request: Request, user: AdminUser = Depends(need("yb.ceremony"))):
+    state = request.app.state
+    try:
+        job = yb_match.start(state.pool, state.index, user.username, body.mssv or None)
+    except (yb_match.MatchError, yb.YbError) as exc:
+        raise HTTPException(409 if "Đang có" in str(exc) else 400, str(exc)) from None
+    act(user, "bắt đầu khớp ảnh kỷ yếu với ảnh buổi lễ", f"{job['total']} sinh viên ({job['scope']})")
+    return job
+
+
+@router.post("/ceremony/matches/cancel")
+def ceremony_matches_cancel(user: AdminUser = Depends(need("yb.ceremony"))):
+    if yb_match.cancel():
+        act(user, "dừng khớp ảnh kỷ yếu với ảnh buổi lễ")
+    return yb_match.status()
 
 
 # ---------- Hoạt động, nhật ký ----------

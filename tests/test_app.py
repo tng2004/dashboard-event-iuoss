@@ -1890,3 +1890,41 @@ def test_emergency_contact(client):
                            "961,Lê E,0901000961,,\n962,Trần F,0901000962,Người Khác,0911000000\n").encode())
     get = lambda bib: client.get(f"{api}/events/emg/runners/{bib}/emergency", headers=admin_h).json()["contact"]  # noqa: E731
     assert get("961")["name"] == "Lê Văn Bố" and get("962")["name"] == "Trần Mẹ"
+
+
+def test_ipv6_loopback_forwarder():
+    """[::1]:cổng chuyển nguyên vẹn sang 127.0.0.1:cổng (Cloudflare Tunnel đặt "localhost" trên Windows)."""
+    import asyncio
+    import socket
+
+    from app import loopback6
+
+    async def main():
+        async def echo(r, w):
+            data = await r.read(100)
+            w.write(b"OK:" + data)
+            await w.drain()
+            w.close()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        upstream = await asyncio.start_server(echo, "127.0.0.1", port)
+        try:
+            proxy = await loopback6.start(port)
+        except OSError:
+            proxy = None
+        if proxy is None:   # máy không có IPv6
+            upstream.close()
+            return None
+        r, w = await asyncio.open_connection("::1", port)
+        w.write(b"ping")
+        await w.drain()
+        got = await asyncio.wait_for(r.read(100), 5)
+        w.close()
+        proxy.close()
+        upstream.close()
+        assert await loopback6.start(0) is None
+        return got
+
+    got = asyncio.run(main())
+    assert got in (None, b"OK:ping")
