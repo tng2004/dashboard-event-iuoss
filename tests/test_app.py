@@ -836,7 +836,7 @@ def test_feature_toggles_and_permissions(client):
     assert client.put(f"{api}/events/flags/features", headers=boss, json={"khong-co": True}).status_code == 400
     listed = {e["slug"]: e for e in client.get("/api/events").json()}["flags"]
     assert listed["features"] == {"photos": False, "certificate": False, "upload": True, "racekit": True, "intro": True, "facts": True,
-                                  "schedule": True, "course": True}
+                                  "schedule": True, "course": True, "after": True}
     assert client.get("/api/events/flags/bib/901").status_code == 403
     runner = {"X-Runner-Session": client.post("/api/events/flags/runner/login",
                                               json={"id_number": "001203000901"}).json()["session"]}

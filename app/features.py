@@ -23,6 +23,8 @@ FEATURES = {
     "facts": ("Thông tin nhanh", "Các ô Raceday, cự ly, hotline.", "landing"),
     "schedule": ("Lịch trình", "Lịch trình nhận racekit và ngày Raceday.", "landing"),
     "course": ("Cự ly & bản đồ", "Cự ly 3 km / 6 km và bản đồ đường chạy.", "landing"),
+    "after": ("Sau vạch đích", "Mục Tìm ảnh & Chứng nhận trên landing và các nút dẫn tới mục đó (tìm ảnh, chứng nhận vẫn "
+              "dùng được ở Không gian Runner và trang tìm ảnh nếu chức năng còn bật).", "landing"),
 }
 PREFIX = "feature."
 

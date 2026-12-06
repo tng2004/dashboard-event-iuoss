@@ -385,11 +385,12 @@ syncNav();
 
 /* ---------- ẩn/hiện theo cấu hình trong trang quản trị ---------- */
 /* Khối có data-feature mặc định ẩn trong HTML, chỉ hiện khi chức năng đang bật, để khối đã tắt không loé lên. */
-const LANDING_BLOCKS = ["intro", "facts", "schedule", "course"];
+const LANDING_BLOCKS = ["intro", "facts", "schedule", "course", "after"];
 function applyFeatures(features) {
   const on = (key) => (key in features ? features[key] : LANDING_BLOCKS.includes(key));
   for (const node of document.querySelectorAll("[data-feature]")) {
-    node.hidden = !node.dataset.feature.split(" ").some(on);
+    // data-block: khối landing chứa chức năng (vd. "after" = Sau vạch đích), tắt khối thì ẩn dù chức năng còn bật
+    node.hidden = !node.dataset.feature.split(" ").some(on) || (node.dataset.block && !on(node.dataset.block));
   }
   // giải đã xong (tắt "Nhận racekit"): Không gian Runner chỉ còn chứng nhận và ảnh
   document.querySelector(".rl-sub").textContent = features.racekit === false

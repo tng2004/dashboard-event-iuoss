@@ -9,7 +9,7 @@
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/hcmiu/landing.css?v=20261203b">
-  <script src="/static/hcmiu/landing.js?v=20261206u" defer></script>
+  <script src="/static/hcmiu/landing.js?v=20261206v" defer></script>
 </head>
 <body>
 <div class="page">
@@ -26,8 +26,8 @@
           <img src="/static/hcmiu/img/logo-hsv.svg" width="360" height="360" alt="Hội Sinh viên Việt Nam">
       </a>
       <nav class="links" aria-label="Mục lục">
-        <a href="#tim-anh" data-feature="photos" hidden>Tìm ảnh</a>
-        <a href="#chung-nhan" data-feature="certificate" hidden>Chứng nhận</a>
+        <a href="#tim-anh" data-feature="photos" data-block="after" hidden>Tìm ảnh</a>
+        <a href="#chung-nhan" data-feature="certificate" data-block="after" hidden>Chứng nhận</a>
         <a href="#lich-trinh" data-feature="schedule" hidden>Lịch trình</a>
         <a href="#cu-ly" data-feature="course" hidden>Cự ly</a>
       </nav>
@@ -98,7 +98,7 @@
           <h2 class="h2">Chạy vì <em>niềm vui</em></h2>
           <p class="lead">Giải chạy của sinh viên, cựu sinh viên và cán bộ viên chức Trường Đại học Quốc tế. Hai cự ly 3 km và 6 km quanh hồ đá, khu đô thị ĐHQG-HCM.</p>
           <div class="ctas">
-            <a class="btn ghost" href="#tim-anh" data-feature="photos" hidden>Tìm ảnh của bạn</a>
+            <a class="btn ghost" href="#tim-anh" data-feature="photos" data-block="after" hidden>Tìm ảnh của bạn</a>
             <a class="btn ghost" href="#lich-trinh" data-feature="schedule" hidden>Lịch trình</a>
           </div>
         </div>
@@ -124,7 +124,7 @@
       </div>
     </section>
 
-    <section class="wrap sec" id="anh-chung-nhan" data-feature="photos certificate" hidden>
+    <section class="wrap sec" id="anh-chung-nhan" data-feature="photos certificate" data-block="after" hidden>
       <div class="sec-head rv">
         <p class="eyebrow">Sau vạch đích</p>
         <h2 class="h2">Ảnh của bạn &amp; <em>chứng nhận</em></h2>
@@ -303,8 +303,8 @@
   <div class="vortex" id="vortex" aria-hidden="true" hidden><i></i><i></i><i></i></div>
 
   <nav class="dock" aria-label="Lối tắt">
-    <a class="btn ghost" href="#tim-anh" data-feature="photos" hidden>Tìm ảnh</a>
-    <a class="btn ghost" href="#chung-nhan" data-feature="certificate" hidden>Chứng nhận</a>
+    <a class="btn ghost" href="#tim-anh" data-feature="photos" data-block="after" hidden>Tìm ảnh</a>
+    <a class="btn ghost" href="#chung-nhan" data-feature="certificate" data-block="after" hidden>Chứng nhận</a>
     <a class="btn main runner-link" href="/runner">Không gian Runner</a>
   </nav>
 </div>
