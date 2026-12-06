@@ -856,7 +856,7 @@ def build_zip(batch_id: int, ids: list[int] | None = None) -> tuple[Path, int]:
 # ---------- Tra cứu công khai ----------
 
 def origin() -> str:
-    return settings.public_url.rstrip("/") if settings.public_url else ""
+    return (settings.cert_public_url or settings.public_url or "").rstrip("/")
 
 
 def lookup_link(base: str, slug: str) -> str:

@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     # dashboard Yearbook (/yb-admin, không cần qua server yearbook). Tên miền cũ vẫn chạy song song.
     hub_host: str = ""
     public_url: str = ""   # địa chỉ trang người dùng (vd. https://run.iuoss.com), để trang quản trị dẫn link tới
+    # Tên miền của link chứng nhận sự kiện / workshop (trang tra cứu, link tải trong email); trống = PUBLIC_URL
+    cert_public_url: str = ""
     # Phiên admin và quầy tự gia hạn mỗi lần dùng: chỉ hết khi bỏ không quá số giây này hoặc bấm Đăng xuất.
     # Phiên được lưu (đã băm) vào SESSIONS_FILE nên khởi động lại server (deploy) không làm ai bị đăng xuất.
     admin_session_ttl: int = 7 * 24 * 3600
