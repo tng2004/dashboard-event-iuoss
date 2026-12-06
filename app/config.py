@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     max_queue: int = 60           # số yêu cầu được phép chờ
     queue_timeout: float = 45     # giây chờ tối đa
     max_upload_mb: float = 6
+    cert_upload_mb: float = 40    # mẫu chứng nhận PNG/PDF và font tải lên ở dashboard
     max_upload_pixels: int = 25_000_000
     detect_per_minute: int = 60   # theo IP; wifi sự kiện thường chung 1 IP nên để rộng
     search_per_minute: int = 240
@@ -66,7 +67,7 @@ class Settings(BaseSettings):
     # Vận động viên
     secret_key: str = ""              # ký mã QR nhận áo; manage.py ensure-secret tự tạo
     runner_session_ttl: int = 12 * 3600
-    staff_session_ttl: int = 14 * 3600
+    staff_session_ttl: int = 24 * 3600   # bỏ không quá 1 ngày thì hết (tự gia hạn khi dùng)
     runner_photo_max_side: int = 2560
     login_fail_per_minute: int = 10   # theo IP, chống dò số điện thoại
 
@@ -83,8 +84,14 @@ class Settings(BaseSettings):
 
     # Trang quản trị. ADMIN_HOST đặt thì /admin chỉ mở ở tên miền đó (và localhost), tên miền khác trả 404.
     admin_host: str = ""
+    # Dashboard tổng (vd. event-dashboard.iuoss.com): "/" là trang chọn sự kiện; ở tên miền này mở được /admin và
+    # dashboard Yearbook (/yb-admin, không cần qua server yearbook). Tên miền cũ vẫn chạy song song.
+    hub_host: str = ""
     public_url: str = ""   # địa chỉ trang người dùng (vd. https://run.iuoss.com), để trang quản trị dẫn link tới
-    admin_session_ttl: int = 12 * 3600
+    # Phiên admin và quầy tự gia hạn mỗi lần dùng: chỉ hết khi bỏ không quá số giây này hoặc bấm Đăng xuất.
+    # Phiên được lưu (đã băm) vào SESSIONS_FILE nên khởi động lại server (deploy) không làm ai bị đăng xuất.
+    admin_session_ttl: int = 7 * 24 * 3600
+    sessions_file: Path = ROOT / "data" / "sessions.json"
 
     # Ảnh xuất ra
     preview_max_side: int = 2048

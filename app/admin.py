@@ -14,17 +14,20 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import features, permissions, runners, vision
+from . import certgen, emergency, features, permissions, runners, vision
 from .config import settings
-from .db import (DEFAULT_BIB_PATTERN, AdminLog, AdminRole, AdminUser, AdminUserRole, Bib, Event, EventSettings,
-                 Face, Photo, Runner, RunnerProfile, RunnerProxy)
+from .db import (DEFAULT_BIB_PATTERN, AdminLog, AdminRole, AdminUser, AdminUserRole, Bib, Event, EventOption, EventSettings,
+                 Face, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy)
 from .security import hash_code, verify_password
 
 router = APIRouter(prefix="/api/admin")
@@ -35,13 +38,19 @@ _DUMMY_HASH = hash_code(secrets.token_urlsafe(12))
 
 
 def admin_host_allowed(request: Request) -> bool:
-    """Có ADMIN_HOST thì chỉ tên miền đó, hoặc truy cập thẳng từ máy chủ (không qua Cloudflare)."""
+    """Có ADMIN_HOST thì chỉ tên miền đó (và dashboard tổng HUB_HOST), hoặc truy cập thẳng từ máy chủ
+    (không qua Cloudflare)."""
     if not settings.admin_host:
         return True
     host = (request.url.hostname or "").lower()
-    if host == settings.admin_host.lower():
+    if host == settings.admin_host.lower() or is_hub(request):
         return True
     return host in LOCAL_HOSTS and "cf-connecting-ip" not in request.headers
+
+
+def is_hub(request: Request) -> bool:
+    """Đang mở ở tên miền dashboard tổng (HUB_HOST)."""
+    return bool(settings.hub_host) and (request.url.hostname or "").lower() == settings.hub_host.lower()
 
 
 def _ip(request: Request) -> str:
@@ -259,8 +268,39 @@ def overview(request: Request, _admin: AdminUser = Depends(get_admin)):
     return {"events": stats,
             "system": {"workers": settings.workers, "waiting": gate.waiting, "max_queue": gate.max_queue,
                        "admin_host": settings.admin_host or None, "landing_event": settings.landing_event or None,
+                       "hub_host": settings.hub_host or None,
                        "secret_key": bool(settings.secret_key),
                        "public_url": settings.public_url.rstrip("/") or None}}
+
+
+# ---------- Dashboard tổng (HUB_HOST): thẻ từng sự kiện + Yearbook, đăng nhập một lần ----------
+
+@router.get("/hub")
+def hub(request: Request, admin: AdminUser = Depends(get_admin)):
+    """Trang chọn sự kiện: số liệu nhanh của mỗi sự kiện và dashboard Yearbook (nếu có quyền)."""
+    with database.SessionLocal() as db:
+        have = permissions.permissions_of(db, admin)
+        events = db.scalars(select(Event).order_by(Event.id.desc())).all()
+        stats = event_stats(db, list(events))
+        medals = _count_by_event(db, select(RunnerMedal.event_id, func.count()).group_by(RunnerMedal.event_id))
+    ids = {e.slug: e.id for e in events}
+    for item in stats:
+        item["medals"] = medals.get(ids[item["slug"]], 0)
+        item["yearbook_ceremony"] = item["slug"] == settings.yb_event
+    yearbook = None
+    if have & {"yb.view", "admins"}:
+        yearbook = {"url": "/yb-admin"}
+        try:
+            from . import yearbook as yb
+            summary, refs = yb.photo_summary(), yb.refs_map()
+            owners = set(summary)
+            yearbook.update(ok=True, photos=sum(v["photos"] for v in summary.values()), owners=len(owners),
+                            students=len(refs), missing=len(set(refs) - owners))
+        except Exception as exc:   # DB yearbook tắt / chưa cấu hình: thẻ vẫn hiện, báo lỗi
+            yearbook.update(ok=False, error=str(exc)[:200] or exc.__class__.__name__)
+    return {"me": admin_json(admin), "events": stats, "yearbook": yearbook,
+            "public_url": settings.public_url.rstrip("/") or None,
+            "hosts": {"admin": settings.admin_host or None, "hub": settings.hub_host or None}}
 
 
 @router.get("/visits")
@@ -397,7 +437,7 @@ def runner_row(r: Runner, conf: EventSettings | None, profile: RunnerProfile | N
             "shirt_size": r.shirt_size, "phone": r.phone, "terms_accepted": accepted,
             "terms_accepted_at": _time(r.terms_accepted_at), "shirt_received_at": _time(r.shirt_received_at),
             "photo_at": _time(r.photo_at), "has_photo": bool(r.photo_token),
-            "certificate": bool(r.certificate_file),
+            "certificate": bool(r.certificate_file), "certificate_auto": certgen.is_auto(r.certificate_file),
             "category": p.category or "", "email": p.email or "", "has_id_number": bool(p.id_hash),
             "birth_date": p.birth_date.strftime("%d/%m/%Y") if p.birth_date else "",
             "checked_in_at": _time(p.checked_in_at), "proxy_name": p.proxy_name or "",
@@ -495,6 +535,76 @@ def export_runners(q: str = "", status: RunnerFilter = "all", event: Event = Dep
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# ---------- Huy chương: VĐV đăng ký có huy chương và tình trạng phát ở vạch đích (bảng runner_medals) ----------
+
+MedalFilter = Literal["all", "given", "pending"]
+
+
+def _medal_rows(event: Event, q: str = "", status: MedalFilter = "all", distance: str = "") -> tuple[list[dict], dict]:
+    """(danh sách đã lọc, thống kê). Chỉ VĐV có Đối tượng "Có huy chương"; người được phát nhưng gói không có
+    huy chương (dữ liệu cũ / sửa đối tượng sau) vẫn hiện để không mất dấu."""
+    with database.SessionLocal() as db:
+        rows = db.execute(select(Runner, RunnerProfile.category)
+                          .outerjoin(RunnerProfile, RunnerProfile.runner_id == Runner.id)
+                          .where(Runner.event_id == event.id).order_by(Runner.bib)).all()
+        given = {m.runner_id: m for m in db.scalars(select(RunnerMedal).where(RunnerMedal.event_id == event.id))}
+    items, by_distance = [], {}
+    for r, category in rows:
+        medal = given.get(r.id)
+        if not medal and not runners.has_medal(category or ""):
+            continue
+        item = {"bib": r.bib, "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
+                "category": category or "", "given_at": medal.given_at.isoformat(timespec="seconds") if medal else None,
+                "given_by": medal.given_by if medal else "", "certificate": bool(r.certificate_file)}
+        items.append(item)
+        d = by_distance.setdefault(r.distance or "", {"distance": r.distance or "", "eligible": 0, "given": 0})
+        d["eligible"] += 1
+        d["given"] += bool(medal)
+    stats = {"eligible": len(items), "given": sum(1 for i in items if i["given_at"]),
+             "by_distance": sorted(by_distance.values(), key=lambda d: d["distance"])}
+    stats["pending"] = stats["eligible"] - stats["given"]
+    q = q.strip()[:100]
+    if q:
+        bib, folded = vision.normalize_bib(q), runners.fold_name(q)
+        items = [i for i in items if i["bib"] == bib or (folded and (folded in runners.fold_name(i["full_name"])
+                                                                     or folded in runners.fold_name(i["bib_name"])))]
+    if distance:
+        items = [i for i in items if i["distance"] == distance]
+    if status != "all":
+        items = [i for i in items if bool(i["given_at"]) == (status == "given")]
+    if status == "given":   # mới phát lên đầu
+        items.sort(key=lambda i: i["given_at"], reverse=True)
+    return items, stats
+
+
+@router.get("/events/{slug}/medals", dependencies=[Depends(need("pickup", "runners.view"))])
+def list_medals(event: Event = Depends(admin_event), q: str = "", status: MedalFilter = "all", distance: str = "",
+                page: int = 1):
+    items, stats = _medal_rows(event, q, status, distance[:50])
+    size = 50
+    pages = max(1, -(-len(items) // size))
+    page = min(max(page, 1), pages)
+    return {**stats, "results": items[(page - 1) * size: page * size], "total": len(items), "page": page, "pages": pages}
+
+
+@router.get("/events/{slug}/medals.csv", dependencies=[Depends(need("pickup", "runners.view"))])
+def export_medals(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin), q: str = "",
+                  status: MedalFilter = "all", distance: str = ""):
+    items, _ = _medal_rows(event, q, status, distance[:50])
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Số BIB", "Tên BIB", "Họ tên", "Cự ly", "Đối tượng", "Đã nhận huy chương", "Phát lúc",
+                     "Người phát", "Có chứng nhận"])
+    for i in items:
+        writer.writerow([i["bib"], i["bib_name"], i["full_name"], i["distance"], i["category"],
+                         "Đã nhận" if i["given_at"] else "Chưa", (i["given_at"] or "").replace("T", " "),
+                         i["given_by"], "Có" if i["certificate"] else "Chưa"])
+    log_action(admin.username, "Xuất danh sách huy chương", f"{event.slug}: {len(items)} dòng")
+    name = f"huy-chuong-{event.slug}-{datetime.now():%Y%m%d-%H%M}.csv"
+    return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 def _find_runner(db, event: Event, bib: str) -> Runner:
     runner = db.scalar(select(Runner).where(Runner.event_id == event.id, Runner.bib == vision.normalize_bib(bib)))
     if not runner:
@@ -503,36 +613,196 @@ def _find_runner(db, event: Event, bib: str) -> Runner:
 
 
 class RunnerUpdate(BaseModel):
-    full_name: str | None = Field(None, min_length=1, max_length=200)
+    """Trường bỏ trống (None) thì giữ nguyên. CCCD chỉ lưu dạng HMAC nên không trả về: gửi số mới để thay,
+    hoặc clear_id_number để xoá."""
+    full_name: str | None = Field(None, max_length=200)
     bib_name: str | None = Field(None, max_length=100)
     distance: str | None = Field(None, max_length=50)
     shirt_size: str | None = Field(None, max_length=20)
     phone: str | None = Field(None, max_length=32)
+    email: str | None = Field(None, max_length=200)
+    birth_date: str | None = Field(None, max_length=20)
+    category: str | None = Field(None, max_length=50)
+    id_number: str | None = Field(None, max_length=32)
+    clear_id_number: bool = False
+
+
+class RunnerCreate(RunnerUpdate):
+    bib: str = Field(min_length=1, max_length=32)
+    full_name: str = Field(min_length=1, max_length=200)
+
+
+# tên trường hiển thị trong nhật ký
+FIELD_NAMES = {"full_name": "Họ tên", "bib_name": "Tên BIB", "distance": "Cự ly", "shirt_size": "Size áo",
+               "phone": "SĐT", "email": "Email", "birth_date": "Ngày sinh", "category": "Đối tượng"}
+CERT_FIELDS = ("full_name", "distance")   # sửa thì chứng nhận tự tạo được tạo lại (ghi họ tên, BIB, cự ly)
+
+
+def _clean_runner_fields(body: RunnerUpdate) -> tuple[dict, dict]:
+    """Chuẩn hoá như khi nhập CSV. Trả (trường bảng runners, trường bảng runner_profiles), chỉ gồm trường được gửi."""
+    base, extra = {}, {}
+    for field in ("full_name", "bib_name", "distance", "shirt_size"):
+        if (value := getattr(body, field)) is not None:
+            base[field] = value.strip()[:runners.LIMITS[field]]
+    if "full_name" in base and not base["full_name"]:
+        raise HTTPException(400, "Họ tên không được để trống.")
+    if body.phone is not None:
+        phone = runners.normalize_phone(body.phone)
+        if phone and not re.fullmatch(r"0\d{9,10}", phone):
+            raise HTTPException(400, "Số điện thoại không hợp lệ (10–11 số, bắt đầu bằng 0).")
+        base["phone"] = phone
+    if body.email is not None:
+        email = body.email.strip().lower()
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(400, "Email không hợp lệ.")
+        extra["email"] = email
+    if body.birth_date is not None:
+        birth = runners.parse_birth_date(body.birth_date)
+        if body.birth_date.strip() and not birth:
+            raise HTTPException(400, "Ngày sinh không hợp lệ (dạng 31/12/2000).")
+        extra["birth_date"] = birth
+    if body.category is not None:
+        extra["category"] = body.category.strip()
+    if body.clear_id_number:
+        extra["id_hash"] = None
+    elif (body.id_number or "").strip():
+        number = runners.normalize_id_number(body.id_number)
+        if not number:
+            raise HTTPException(400, "Số CCCD / hộ chiếu không hợp lệ (6–20 chữ số hoặc chữ cái).")
+        try:
+            extra["id_hash"] = runners.id_hash(number)
+        except runners.RunnerDataError as exc:
+            raise HTTPException(400, str(exc)) from None
+    return base, extra
+
+
+def _login_warnings(runner: Runner, profile: RunnerProfile) -> list[str]:
+    """VĐV đăng nhập Không gian Runner bằng CCCD, hoặc SĐT + ngày sinh."""
+    warnings = []
+    if not runner.phone:
+        warnings.append("Chưa có số điện thoại.")
+    if not profile.id_hash and not (runner.phone and profile.birth_date):
+        warnings.append("VĐV chưa đăng nhập được Không gian Runner: cần CCCD, hoặc số điện thoại + ngày sinh.")
+    return warnings
+
+
+def _shown(field: str, value) -> str:
+    if field == "birth_date":
+        return value.strftime("%d/%m/%Y") if value else ""
+    return value or ""
+
+
+@router.get("/events/{slug}/runners/options", dependencies=[Depends(need("runners.view", "runners.import"))])
+def runner_options(event: Event = Depends(admin_event)):
+    """Giá trị đã có trong sự kiện (cự ly, size áo, đối tượng) để gợi ý khi nhập tay."""
+    with database.SessionLocal() as db:
+        def values(column, where):
+            return [v for v in db.scalars(select(column).where(where).distinct().order_by(column)) if v]
+        return {"distances": values(Runner.distance, Runner.event_id == event.id),
+                "sizes": values(Runner.shirt_size, Runner.event_id == event.id),
+                "categories": values(RunnerProfile.category, RunnerProfile.event_id == event.id)}
+
+
+@router.post("/events/{slug}/runners", dependencies=[Depends(need("runners.import"))])
+def add_runner(body: RunnerCreate, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Thêm một VĐV nhập tay (VĐV đăng ký muộn, bổ sung, đổi BIB...). BIB đã có thì báo trùng, không ghi đè."""
+    bib = vision.normalize_bib(body.bib)
+    if not re.fullmatch(r"[0-9A-Z]{1,16}", bib):
+        raise HTTPException(400, "Số BIB chỉ gồm chữ và số, tối đa 16 ký tự.")
+    base, extra = _clean_runner_fields(body)
+    try:
+        with database.SessionLocal.begin() as db:
+            if other := db.scalar(select(Runner).where(Runner.event_id == event.id, Runner.bib == bib)):
+                raise HTTPException(409, f"BIB {bib} đã có VĐV {other.full_name}. Tìm BIB này để sửa thông tin.")
+            runner = Runner(event_id=event.id, bib=bib, **{"bib_name": "", "distance": "", "shirt_size": "",
+                                                           "phone": "", **base})
+            db.add(runner)
+            db.flush()
+            profile = RunnerProfile(runner_id=runner.id, event_id=event.id, **{"email": "", "category": "", **extra})
+            db.add(profile)
+            db.flush()
+            result = runner_row(runner, db.get(EventSettings, event.id), profile, None)
+            warnings = _login_warnings(runner, profile)
+    except IntegrityError:   # hai người cùng thêm một BIB
+        raise HTTPException(409, f"BIB {bib} vừa được thêm. Tìm BIB này để sửa thông tin.") from None
+    log_action(admin.username, "Thêm VĐV", f"{event.slug} BIB {bib}: {result['full_name']}"
+               + (f", {result['distance']}" if result["distance"] else "")
+               + (f", size {result['shirt_size']}" if result["shirt_size"] else ""))
+    return {**result, "warnings": warnings}
 
 
 @router.patch("/events/{slug}/runners/{bib}", dependencies=[Depends(need("runners.edit"))])
 def edit_runner(bib: str, body: RunnerUpdate, event: Event = Depends(admin_event),
                 admin: AdminUser = Depends(get_admin)):
+    base, extra = _clean_runner_fields(body)
     changes = []
     with database.SessionLocal.begin() as db:
         runner = _find_runner(db, event, bib)
-        for field in ("full_name", "bib_name", "distance", "shirt_size", "phone"):
-            value = getattr(body, field)
-            if value is None:
-                continue
-            value = value.strip()
-            if field == "phone":
-                value = runners.normalize_phone(value)
-                if not re.fullmatch(r"0\d{9,10}", value):
-                    raise HTTPException(400, "Số điện thoại không hợp lệ.")
+        for field, value in base.items():
             if value != getattr(runner, field):
-                changes.append(f"{field}: {getattr(runner, field)} → {value}")
+                changes.append(f"{FIELD_NAMES[field]}: {getattr(runner, field)} → {value}")
                 setattr(runner, field, value)
-        result = runner_row(runner, db.get(EventSettings, event.id), db.get(RunnerProfile, runner.id),
-                            db.get(RunnerProxy, runner.id))
+        profile = runners.get_profile(db, runner) if extra else db.get(RunnerProfile, runner.id)
+        for field, value in extra.items():
+            if value != getattr(profile, field):
+                changes.append("CCCD: " + ("xoá" if value is None else "đổi") if field == "id_hash" else
+                               f"{FIELD_NAMES[field]}: {_shown(field, getattr(profile, field))} → {_shown(field, value)}")
+                setattr(profile, field, value)
+        db.flush()
+        result = runner_row(runner, db.get(EventSettings, event.id), profile, db.get(RunnerProxy, runner.id))
+        warnings = _login_warnings(runner, profile or RunnerProfile())
+        runner_id = runner.id
+        cert_changed = any(c.startswith(tuple(FIELD_NAMES[f] + ":" for f in CERT_FIELDS)) for c in changes)
     if changes:
         log_action(admin.username, "Sửa VĐV", f"{event.slug} BIB {result['bib']}: {'; '.join(changes)}")
-    return result
+        if cert_changed:
+            try:   # chứng nhận tự tạo theo mẫu: tạo lại cho khớp tên/cự ly mới
+                if certgen.refresh_if_auto(event.id, runner_id):
+                    warnings = [*warnings, "Đã tạo lại chứng nhận theo thông tin mới."]
+            except certgen.CertError as exc:
+                warnings = [*warnings, f"Chưa tạo lại được chứng nhận: {exc}"]
+    return {**result, "warnings": warnings}
+
+
+
+@router.delete("/events/{slug}/runners/{bib}", dependencies=[Depends(need("runners.import"))])
+def delete_runner(bib: str, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Xoá VĐV thêm nhầm. Không xoá VĐV đã nhận đồ, check-in, nhận huy chương, gửi ảnh hoặc có chứng nhận."""
+    with database.SessionLocal.begin() as db:
+        runner = _find_runner(db, event, bib)
+        profile = db.get(RunnerProfile, runner.id)
+        blocked = [text for done, text in (
+            (runner.shirt_received_at, "đã nhận Race Kit"), (profile and profile.checked_in_at, "đã check-in"),
+            (db.get(RunnerMedal, runner.id), "đã nhận huy chương"), (runner.photo_token, "đã gửi ảnh"),
+            (db.get(EventOption, (event.id, f"proof.{runner.id}")), "đã gửi minh chứng hoàn thành"),
+            (runner.certificate_file and not certgen.is_auto(runner.certificate_file), "đã có chứng nhận gán tay")) if done]
+        if blocked:
+            raise HTTPException(409, f"Không xoá được BIB {runner.bib}: VĐV {', '.join(blocked)}.")
+        name, bib, cert_file = runner.full_name, runner.bib, runner.certificate_file
+        for model in (RunnerProfile, RunnerProxy, RunnerMedal):   # SQLite không tự xoá theo khoá ngoại
+            if row := db.get(model, runner.id):
+                db.delete(row)
+        if row := db.get(EventOption, (event.id, f"certmail.{runner.id}")):   # trạng thái đã gửi email chứng nhận
+            db.delete(row)
+        emergency.remove(db, event.id, runner.id)
+        db.flush()
+        db.delete(runner)
+    if cert_file:   # chứng nhận tự tạo theo mẫu thì xoá theo
+        runners.cert_path(event.id, cert_file).unlink(missing_ok=True)
+        certgen.drop_thumbs(event.id, cert_file)
+    log_action(admin.username, "Xoá VĐV", f"{event.slug} BIB {bib}: {name}")
+    return {"ok": True}
+
+
+@router.get("/events/{slug}/runners/{bib}/emergency", dependencies=[Depends(need("emergency"))])
+def runner_emergency(bib: str, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Người liên hệ khẩn cấp: chỉ trả khi bấm xem, mỗi lần xem ghi nhật ký."""
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+    log_action(admin.username, "Xem liên hệ khẩn cấp", f"{event.slug} BIB {runner.bib}: {runner.full_name} (dashboard)")
+    return JSONResponse({"bib": runner.bib, "full_name": runner.full_name,
+                         "contact": emergency.public(emergency.get(event.id, runner.id))},
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.post("/events/{slug}/runners/{bib}/pickup", dependencies=[Depends(need("pickup"))])
@@ -594,6 +864,20 @@ def runner_certificate(bib: str, event: Event = Depends(admin_event)):
     return FileResponse(path, filename=f"chung-nhan-{runner.bib}{path.suffix}")
 
 
+@router.get("/events/{slug}/runners/{bib}/certificate/view", dependencies=[Depends(need("certs"))])
+def runner_certificate_view(bib: str, size: Literal["s", "l"] = "s", event: Event = Depends(admin_event)):
+    """Ảnh JPEG của chứng nhận đã tạo (dựng từ chính file của VĐV) để xem lại trên dashboard."""
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+    if not runner.certificate_file:
+        raise HTTPException(404, "VĐV chưa có chứng nhận.")
+    try:
+        path = certgen.thumbnail(event.id, runner.certificate_file, size)
+    except certgen.CertError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.post("/events/{slug}/runners/import", dependencies=[Depends(need("runners.import"))])
 async def import_runners(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin),
                          file: UploadFile = File()):
@@ -619,6 +903,587 @@ def assign_certificates(body: FolderRequest, event: Event = Depends(admin_event)
         raise HTTPException(400, str(exc)) from None
     log_action(admin.username, "Gán chứng nhận", f"{event.slug}: {stats['assigned']} file từ {body.folder.strip()}")
     return {**stats, "no_runner": stats["no_runner"][:50]}
+
+
+# ---------- E-certificate tự tạo theo mẫu (app/certgen.py) ----------
+
+class CertField(BaseModel):
+    """Một dòng thông tin trên chứng nhận: họ tên, số BIB hoặc cự ly; chữ thêm trước/sau (vd. "BIB ")."""
+    key: Literal["ho_ten", "bib", "cu_ly"] = "ho_ten"
+    prefix: str = Field(default="", max_length=40)
+    suffix: str = Field(default="", max_length=40)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    size: float = Field(ge=0.004, le=0.5)
+    font: str = Field(min_length=1, max_length=90)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    align: Literal["left", "center", "right"] = "center"
+    transform: Literal["none", "upper", "title"] = "none"
+    max_width: float = Field(default=0.8, ge=0.02, le=1)
+    effect: Literal["none", "outline", "shadow", "sticker"] = "none"
+    effect_color: str = Field(default="#1800AD", pattern=r"^#[0-9a-fA-F]{6}$")
+    effect_color2: str = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
+    spacing: float = Field(default=0, ge=-0.05, le=0.5)     # giãn chữ, theo cỡ chữ
+
+
+class CertLayout(BaseModel):
+    fields: list[CertField] = Field(min_length=1, max_length=3)
+    output: Literal["pdf", "png", "jpg"] = "pdf"
+    dpi: int = Field(default=200, ge=72, le=600)
+
+
+class CertPreview(CertLayout):
+    bib: str = Field(default="", max_length=32)
+    longest: bool = False          # xem thử với VĐV có họ tên dài nhất (kiểm tra tên có tràn khung không)
+    download: bool = False
+
+
+class CertGenerate(BaseModel):
+    scope: Literal["missing", "auto", "all"] = "missing"
+    distance: str = Field(default="", max_length=50)
+    only_checked_in: bool = False
+    bibs: str = Field(default="", max_length=20000)
+
+
+def _name_fields(body: CertLayout) -> list[dict]:
+    """Mỗi loại thông tin tối đa một dòng, luôn có họ tên."""
+    keys = [f.key for f in body.fields]
+    if len(set(keys)) != len(keys) or "ho_ten" not in keys:
+        raise HTTPException(400, "Mỗi loại thông tin chỉ một dòng và phải có họ tên VĐV.")
+    return [certgen.field_from(**f.model_dump()) for f in body.fields]
+
+
+def _cert_error(exc: certgen.CertError) -> HTTPException:
+    return HTTPException(400, str(exc))
+
+
+def _cert_state(event: Event) -> dict:
+    job = certgen.job_status()
+    return {"config": certgen.load_config(event.id), "fonts": certgen.list_fonts(), "font_groups": certgen.FONT_GROUPS, "pdf_supported": certgen.pdf_supported(),
+            "stats": certgen.stats(event.id), "job": job if job.get("event") == event.slug else None,
+            "busy": bool(job.get("running")) and job.get("event") != event.slug}
+
+
+@router.get("/events/{slug}/certificates/template", dependencies=[Depends(need("certs"))])
+def cert_template(event: Event = Depends(admin_event)):
+    return _cert_state(event)
+
+
+@router.post("/events/{slug}/certificates/template", dependencies=[Depends(need("certs"))])
+async def cert_upload_template(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin),
+                               file: UploadFile = File()):
+    data = await file.read()
+    try:
+        conf = await run_in_threadpool(certgen.set_template, event.id, data, file.filename or "")
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+    log_action(admin.username, "Tải mẫu chứng nhận", f"{event.slug}: {conf['name']} "
+               f"({'PDF' if conf['kind'] == 'pdf' else 'ảnh'} {round(conf['width'])}×{round(conf['height'])})")
+    return _cert_state(event)
+
+
+@router.put("/events/{slug}/certificates/template", dependencies=[Depends(need("certs"))])
+def cert_save_layout(body: CertLayout, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    try:
+        certgen.save_layout(event.id, _name_fields(body), body.output, body.dpi)
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+    # trang tự lưu sau mỗi lần chỉnh: nhật ký ghi tối đa 10 phút một lần cho mỗi người, mỗi sự kiện
+    key = (admin.username, event.id)
+    if time.monotonic() - _layout_logged.get(key, -1e9) > 600:
+        _layout_logged[key] = time.monotonic()
+        log_action(admin.username, "Chỉnh bố cục chứng nhận", f"{event.slug}: xuất {body.output.upper()}")
+    return _cert_state(event)
+
+
+@router.delete("/events/{slug}/certificates/template", dependencies=[Depends(need("certs"))])
+def cert_delete_template(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    if certgen.delete_template(event.id):
+        log_action(admin.username, "Xoá mẫu chứng nhận", event.slug)
+    return _cert_state(event)
+
+
+_layout_logged: dict[tuple[str, int], float] = {}
+
+
+def _sample_values(event: Event, bib: str, longest: bool = False) -> tuple[dict, str]:
+    with database.SessionLocal() as db:
+        if longest:   # đếm ký tự bằng Python (LENGTH của MySQL đếm byte, tiếng Việt có dấu bị tính dài hơn)
+            rows = db.execute(select(Runner.id, Runner.full_name).where(Runner.event_id == event.id)).all()
+            pick = max(rows, key=lambda r: (len(" ".join((r.full_name or "").split())), -r.id), default=None)
+            runner = db.get(Runner, pick.id) if pick else None
+        elif bib.strip():
+            runner = _find_runner(db, event, bib)
+        else:
+            runner = None
+        if runner is None:
+            return dict(certgen.SAMPLE), "mau"
+        return certgen.runner_values(runner, db.get(RunnerProfile, runner.id)), runner.bib
+
+
+@router.post("/events/{slug}/certificates/preview", dependencies=[Depends(need("certs"))])
+def cert_preview(body: CertPreview, event: Event = Depends(admin_event)):
+    """Xem trước bố cục đang chỉnh (chưa cần lưu). download=true: trả file thật theo định dạng xuất."""
+    conf = certgen.load_config(event.id)
+    if not conf:
+        raise HTTPException(400, "Chưa có mẫu chứng nhận: hãy tải mẫu lên trước.")
+    conf = {**conf, "fields": _name_fields(body), "output": body.output, "dpi": body.dpi}
+    values, name = _sample_values(event, body.bib, body.longest)
+    try:
+        data = certgen.template_bytes(event.id, conf)
+        if body.download:
+            content = certgen.render(conf, data, values)
+            media = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}[body.output]
+            return Response(content, media_type=media, headers={
+                "Content-Disposition": f'attachment; filename="chung-nhan-{name}.{body.output}"'})
+        return Response(certgen.preview(conf, data, values), media_type="image/png",
+                        headers={"Cache-Control": "no-store", "X-Sample-Bib": name,
+                                 "X-Sample-Name": quote(values["ho_ten"])})
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+
+
+@router.post("/events/{slug}/certificates/generate", dependencies=[Depends(need("certs"))])
+def cert_generate(body: CertGenerate, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    bibs = [vision.normalize_bib(b) for b in re.split(r"[\s,;]+", body.bibs) if b.strip()]
+    ids = certgen.select_runners(event.id, body.scope, body.distance.strip(), body.only_checked_in, bibs or None)
+    if not ids:
+        raise HTTPException(400, "Không có VĐV nào cần tạo chứng nhận theo lựa chọn này.")
+    scope_text = {"missing": "VĐV chưa có", "auto": "chưa có + tạo lại bản tự tạo", "all": "tất cả (thay cả bản gán tay)"}
+
+    def done(result: dict) -> None:
+        log_action(admin.username, "Tạo chứng nhận xong",
+                   f"{event.slug}: tạo {result['done']}, bỏ qua {result['skipped']}, lỗi {result['failed']}"
+                   + (" (đã dừng)" if result["stopped"] else ""))
+    try:
+        certgen.start_job(event.id, event.slug, admin.username, ids, body.scope, on_done=done)
+    except certgen.CertError as exc:
+        raise HTTPException(409, str(exc)) from None
+    log_action(admin.username, "Tạo chứng nhận theo mẫu", f"{event.slug}: {len(ids)} VĐV, {scope_text[body.scope]}"
+               + (f", cự ly {body.distance}" if body.distance else "") + (", chỉ VĐV đã check-in" if body.only_checked_in else "")
+               + (f", {len(bibs)} BIB chỉ định" if bibs else ""))
+    return _cert_state(event)
+
+
+@router.post("/events/{slug}/certificates/generate/stop", dependencies=[Depends(need("certs"))])
+def cert_generate_stop(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    job = certgen.job_status()
+    if job.get("running") and job.get("event") == event.slug:
+        certgen.stop_job()
+        log_action(admin.username, "Dừng tạo chứng nhận", event.slug)
+    return _cert_state(event)
+
+
+@router.delete("/events/{slug}/certificates/auto", dependencies=[Depends(need("certs"))])
+def cert_remove_auto(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    job = certgen.job_status()
+    if job.get("running") and job.get("event") == event.slug:
+        raise HTTPException(409, "Đang tạo chứng nhận: hãy dừng lại trước khi gỡ.")
+    count = certgen.remove_auto(event.id)
+    log_action(admin.username, "Gỡ chứng nhận tự tạo", f"{event.slug}: {count} VĐV")
+    return {**_cert_state(event), "removed": count}
+
+
+@router.post("/events/{slug}/runners/{bib}/certificate/generate", dependencies=[Depends(need("certs"))])
+def cert_generate_one(bib: str, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+        runner_id, bib = runner.id, runner.bib
+    try:
+        certgen.generate_one(event.id, runner_id)
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+    log_action(admin.username, "Tạo chứng nhận theo mẫu", f"{event.slug} BIB {bib}")
+    return {"ok": True}
+
+
+# ---------- Gửi e-certificate qua email (app/certmail.py; SMTP dùng chung với email báo BIB) ----------
+
+class CertMailTemplate(BaseModel):
+    subject: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=20000)
+    attach: bool = True
+    no_reply: bool = True
+    no_reply_to: str = Field("", max_length=200)
+
+
+class CertMailTest(CertMailTemplate):
+    to: str = Field(max_length=200)
+
+
+class CertMailSend(BaseModel):
+    scope: Literal["unsent", "all"] = "unsent"
+    bibs: list[str] = Field(default_factory=list, max_length=5000)
+
+
+def _mail_state(event: Event, admin: AdminUser) -> dict:
+    from . import certmail, mailer
+    conf = mailer.smtp_config()
+    job = certmail.job_status()
+    return {"template": certmail.load_template(event.id),
+            "fields": [{"key": k, "label": v} for k, v in certmail.FIELDS.items()],
+            "counts": certmail.counts(event.id),
+            "smtp": {"ready": bool(conf["host"] and conf["from"]), "host": conf["host"], "from": conf["from"],
+                     "from_name": conf["from_name"], "can_edit": admin_is_system(admin),
+                     "no_reply_default": certmail.no_reply_address(conf, {})},
+            "public_url": bool(settings.public_url),
+            "job": job if job.get("event") == event.slug else None,
+            "busy": bool(job.get("running")) and job.get("event") != event.slug}
+
+
+def admin_is_system(admin: AdminUser) -> bool:
+    with database.SessionLocal() as db:
+        return permissions.is_system_admin(db, admin)
+
+
+def _mail_error(exc: Exception) -> HTTPException:
+    import smtplib
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return HTTPException(400, "Máy chủ SMTP từ chối đăng nhập: kiểm tra tài khoản và mật khẩu (Gmail cần App Password).")
+    if isinstance(exc, (smtplib.SMTPException, OSError)):
+        return HTTPException(400, f"Không gửi được: {exc}")
+    return HTTPException(400, str(exc))
+
+
+@router.get("/events/{slug}/certificates/mail", dependencies=[Depends(need("certs"))])
+def cert_mail(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    return _mail_state(event, admin)
+
+
+@router.put("/events/{slug}/certificates/mail", dependencies=[Depends(need("certs"))])
+def cert_mail_save(body: CertMailTemplate, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    try:
+        certmail.save_template(event.id, body.subject, body.body, body.attach, body.no_reply, body.no_reply_to)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Cập nhật mẫu email chứng nhận", f"{event.slug}: {body.subject[:150]}")
+    return _mail_state(event, admin)
+
+
+@router.delete("/events/{slug}/certificates/mail", dependencies=[Depends(need("certs"))])
+def cert_mail_reset(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    certmail.reset_template(event.id)
+    log_action(admin.username, "Khôi phục mẫu email chứng nhận mặc định", event.slug)
+    return _mail_state(event, admin)
+
+
+@router.post("/events/{slug}/certificates/mail/preview", dependencies=[Depends(need("certs"))])
+def cert_mail_preview(body: CertMailTemplate, event: Event = Depends(admin_event)):
+    from . import certmail
+    try:
+        subject, text = certmail.render(body.subject, body.body, certmail.sample_values(event.name, event.slug))
+    except runners.RunnerDataError as exc:
+        raise HTTPException(400, str(exc)) from None
+    from . import mailer
+    reply = certmail.no_reply_address(mailer.smtp_config(), body.model_dump()) if body.no_reply else ""
+    if body.no_reply:
+        text = text.rstrip() + "\n\n---\n" + certmail.NO_REPLY_NOTE
+    return {"subject": subject, "text": text, "reply_to": reply}
+
+
+@router.post("/events/{slug}/certificates/mail/test", dependencies=[Depends(need("certs"))])
+def cert_mail_test(body: CertMailTest, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    to = body.to.strip()
+    if not re.fullmatch(EMAIL, to):
+        raise HTTPException(400, "Email nhận thử không hợp lệ.")
+    try:
+        certmail.send_sample(event.id, to, body.subject, body.body, body.attach, body.no_reply, body.no_reply_to)
+    except Exception as exc:   # lỗi SMTP / mẫu: báo thẳng cho người dùng
+        raise _mail_error(exc) from None
+    log_action(admin.username, "Gửi thử email chứng nhận", f"{event.slug} → {to}")
+    return {"ok": True}
+
+
+@router.post("/events/{slug}/certificates/mail/send", dependencies=[Depends(need("certs"))])
+def cert_mail_send(body: CertMailSend, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    bibs = [vision.normalize_bib(b) for b in body.bibs if b.strip()]
+    ids = certmail.pick(event.id, body.scope, bibs or None)
+    if not ids:
+        raise HTTPException(400, "Không có VĐV nào cần gửi (cần có chứng nhận và email hợp lệ).")
+
+    def done(result: dict) -> None:
+        log_action(admin.username, "Gửi email chứng nhận xong",
+                   f"{event.slug}: gửi {result['sent']}/{result['total']}, lỗi {result['failed']}"
+                   + (" (đã dừng)" if result["stopped"] else "") + (f" – {result['error']}" if result["error"] else ""))
+    try:
+        certmail.start_job(event.id, event.slug, admin.username, ids, on_done=done)
+    except runners.RunnerDataError as exc:
+        raise HTTPException(409 if "chưa xong" in str(exc) else 400, str(exc)) from None
+    log_action(admin.username, "Gửi email chứng nhận", f"{event.slug}: {len(ids)} VĐV"
+               + (f" (chọn {len(bibs)} BIB)" if bibs else " (gửi lại tất cả)" if body.scope == "all" else " (chưa gửi)"))
+    return _mail_state(event, admin)
+
+
+@router.post("/events/{slug}/certificates/mail/stop", dependencies=[Depends(need("certs"))])
+def cert_mail_stop(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    job = certmail.job_status()
+    if job.get("running") and job.get("event") == event.slug:
+        certmail.stop_job()
+        log_action(admin.username, "Dừng gửi email chứng nhận", event.slug)
+    return _mail_state(event, admin)
+
+
+@router.post("/events/{slug}/runners/{bib}/certificate/send", dependencies=[Depends(need("certs"))])
+def cert_send_one(bib: str, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import certmail
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+        runner_id, bib = runner.id, runner.bib
+    try:
+        to = certmail.send_one(event.id, runner_id)
+    except Exception as exc:
+        raise _mail_error(exc) from None
+    log_action(admin.username, "Gửi email chứng nhận", f"{event.slug} BIB {bib} → {to}")
+    return {"ok": True, "to": to}
+
+
+# ---------- Minh chứng hoàn thành (app/proofs.py): VĐV gửi ảnh, admin duyệt rồi mới nhận chứng nhận ----------
+
+class ProofSettings(BaseModel):
+    required: bool
+
+
+class ProofReview(BaseModel):
+    action: Literal["approve", "reject", "reopen"]
+    reason: str = Field(default="", max_length=300)
+    notify: bool = True
+
+
+class ProofBulk(BaseModel):
+    bibs: list[str] = Field(min_length=1, max_length=500)
+    notify: bool = True
+
+
+def _proof_counts(event: Event) -> dict:
+    from . import proofs
+    with database.SessionLocal() as db:
+        total = db.scalar(select(func.count()).select_from(Runner).where(Runner.event_id == event.id)) or 0
+    counts = {"pending": 0, "approved": 0, "rejected": 0}
+    data = proofs.all_for_event(event.id)
+    for proof in data.values():
+        counts[proof["s"]] += 1
+    # đã nhận huy chương ở vạch đích: mở chứng nhận không cần minh chứng (không tính người đã được duyệt)
+    medal = {rid for rid in proofs.medal_ids(event.id) if (data.get(rid) or {}).get("s") != "approved"}
+    return {**counts, "medal": len(medal), "none": total - sum(counts.values()) - len(medal - data.keys()),
+            "total": total}
+
+
+@router.get("/events/{slug}/proofs", dependencies=[Depends(need("certs"))])
+def proof_list(event: Event = Depends(admin_event), status: Literal["pending", "approved", "rejected", "all"] = "pending",
+               q: str = "", page: int = 1):
+    from . import proofs
+    data = proofs.all_for_event(event.id)
+    ids = [rid for rid, p in data.items() if status == "all" or p["s"] == status]
+    stmt = (select(Runner, RunnerProfile.email).outerjoin(RunnerProfile, RunnerProfile.runner_id == Runner.id)
+            .where(Runner.id.in_(ids)) if ids else None)
+    rows = []
+    if stmt is not None:
+        q = q.strip()[:100]
+        if q:
+            stmt = stmt.where(or_(Runner.bib == vision.normalize_bib(q),
+                                  Runner.full_name.like(runners.name_like(q), escape="\\")))
+        with database.SessionLocal() as db:
+            rows = db.execute(stmt).all()
+    # chờ duyệt: gửi trước duyệt trước; còn lại: mới xử lý lên đầu
+    key = (lambda r: data[r[0].id].get("at") or "") if status == "pending" else (lambda r: data[r[0].id].get("rv") or data[r[0].id].get("at") or "")
+    rows.sort(key=key, reverse=status != "pending")
+    size = 24
+    pages = max(1, -(-len(rows) // size))
+    page = min(max(page, 1), pages)
+    medals = proofs.medal_ids(event.id)
+    items = [{"bib": r.bib, "full_name": r.full_name, "distance": r.distance, "email": (email or "").strip(),
+              "certificate": bool(r.certificate_file), **proofs.public(data[r.id], r.id in medals)}
+             for r, email in rows[(page - 1) * size: page * size]]
+    return {"required": proofs.required(event.id), "counts": _proof_counts(event), "items": items,
+            "total": len(rows), "page": page, "pages": pages, "reasons": list(proofs.REASONS)}
+
+
+@router.put("/events/{slug}/proofs/settings", dependencies=[Depends(need("certs"))])
+def proof_settings(body: ProofSettings, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    from . import proofs
+    proofs.set_required(event.id, body.required)
+    log_action(admin.username, "Bật yêu cầu minh chứng hoàn thành" if body.required else "Tắt yêu cầu minh chứng hoàn thành",
+               event.slug)
+    return {"required": body.required, "counts": _proof_counts(event)}
+
+
+@router.get("/events/{slug}/proofs/{bib}/{index}", dependencies=[Depends(need("certs"))])
+def proof_file(bib: str, index: int, event: Event = Depends(admin_event)):
+    from . import proofs
+    with database.SessionLocal() as db:
+        runner_id = _find_runner(db, event, bib).id
+    try:
+        path = proofs.file_of(event.id, runner_id, index)
+    except proofs.ProofError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+def _review_one(event: Event, admin: AdminUser, bib: str, action: str, reason: str, notify: bool) -> dict:
+    from . import proofs
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+        runner_id, bib = runner.id, runner.bib
+    status = {"approve": "approved", "reject": "rejected", "reopen": "pending"}[action]
+    try:
+        proofs.review(event.id, runner_id, status, admin.username, reason)
+    except proofs.ProofError as exc:
+        raise HTTPException(400, str(exc)) from None
+    notes = []
+    if action == "approve":
+        try:
+            notes.append(proofs.make_certificate(event.id, runner_id))
+        except certgen.CertError as exc:
+            notes.append(f"chưa tạo được chứng nhận: {exc}")
+    if notify and action != "reopen":
+        def done(ok: bool, info: str) -> None:
+            log_action(admin.username, "Email minh chứng " + ("đã gửi" if ok else "lỗi"), f"{event.slug} BIB {bib}: {info}")
+        with database.SessionLocal() as db:
+            has_cert = bool(db.get(Runner, runner_id).certificate_file)
+        if action == "approve" and not has_cert:
+            notes.append("chưa gửi email vì chưa có chứng nhận")
+        elif proofs.notify_async(event.id, runner_id, action == "approve", reason, on_done=done):
+            notes.append("đang gửi email")
+        else:
+            notes.append("không gửi email (chưa cấu hình SMTP hoặc VĐV không có email)")
+    label = {"approve": "Duyệt minh chứng", "reject": "Từ chối minh chứng", "reopen": "Đặt lại chờ duyệt minh chứng"}[action]
+    log_action(admin.username, label, f"{event.slug} BIB {bib}" + (f": {reason}" if action == "reject" else "")
+               + (f" ({'; '.join(notes)})" if notes else ""))
+    return {"bib": bib, "notes": notes}
+
+
+@router.post("/events/{slug}/proofs/{bib}", dependencies=[Depends(need("certs"))])
+def proof_review(bib: str, body: ProofReview, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    result = _review_one(event, admin, bib, body.action, body.reason, body.notify)
+    return {**result, "counts": _proof_counts(event)}
+
+
+@router.post("/events/{slug}/proofs-approve", dependencies=[Depends(need("certs"))])
+def proof_approve_many(body: ProofBulk, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Duyệt nhiều VĐV đang chờ (bỏ qua người không ở trạng thái chờ duyệt)."""
+    from . import proofs
+    data = proofs.all_for_event(event.id)
+    done, skipped = [], []
+    for bib in body.bibs[:500]:
+        with database.SessionLocal() as db:
+            runner = db.scalar(select(Runner).where(Runner.event_id == event.id, Runner.bib == vision.normalize_bib(bib)))
+        if not runner or (data.get(runner.id) or {}).get("s") != "pending":
+            skipped.append(bib)
+            continue
+        done.append(_review_one(event, admin, runner.bib, "approve", "", body.notify)["bib"])
+    return {"approved": done, "skipped": skipped, "counts": _proof_counts(event)}
+
+
+CertRunnerFilter = Literal["all", "no_cert", "cert", "unsent", "sent", "no_email"]
+
+
+@router.get("/events/{slug}/certificates/runners", dependencies=[Depends(need("certs"))])
+def cert_runners(event: Event = Depends(admin_event), q: str = "", status: CertRunnerFilter = "all", page: int = 1):
+    """Danh sách VĐV cho trang E-certificate: chứng nhận và trạng thái gửi email của từng người."""
+    from . import certmail
+    stmt = (select(Runner, RunnerProfile.email).outerjoin(RunnerProfile, RunnerProfile.runner_id == Runner.id)
+            .where(Runner.event_id == event.id))
+    q = q.strip()[:100]
+    if q:
+        stmt = stmt.where(or_(Runner.bib == vision.normalize_bib(q),
+                              Runner.full_name.like(runners.name_like(q), escape="\\"),
+                              RunnerProfile.email.like(f"%{q}%")))
+    with database.SessionLocal() as db:
+        rows = db.execute(stmt.order_by(Runner.bib)).all()
+    sent = certmail.sent_map(event.id)
+    from . import proofs
+    proof_on, proof_of = proofs.required(event.id), proofs.all_for_event(event.id)
+    medals = proofs.medal_ids(event.id) if proof_on else set()
+    items = []
+    for r, email in rows:
+        email = (email or "").strip()
+        valid = bool(certmail.EMAIL_RE.fullmatch(email))
+        state = certmail.sent_state(r, sent.get(r.id))
+        kind = "none" if not r.certificate_file else "auto" if certgen.is_auto(r.certificate_file) else "manual"
+        keep = {"all": True, "no_cert": kind == "none", "cert": kind != "none",
+                "unsent": kind != "none" and valid and state != "sent", "sent": state != "none",
+                "no_email": not valid}[status]
+        if keep:
+            items.append({"bib": r.bib, "full_name": r.full_name, "distance": r.distance, "email": email,
+                          "email_valid": valid, "cert": kind, "mail": state,
+                          "proof": ("" if not proof_on else "medal" if r.id in medals
+                                    and (proof_of.get(r.id) or {}).get("s") != "approved"
+                                    else (proof_of.get(r.id) or {}).get("s", "none")),
+                          "mail_at": (sent.get(r.id) or {}).get("at")})
+    size = 50
+    pages = max(1, -(-len(items) // size))
+    page = min(max(page, 1), pages)
+    shown = items[(page - 1) * size: page * size]
+    files = {r.bib: r.certificate_file for r, _ in rows}
+    for item in shown:     # lúc tạo chứng nhận (giờ ghi file), dùng làm phiên bản ảnh xem lại
+        path = runners.cert_path(event.id, files[item["bib"]]) if files[item["bib"]] else None
+        try:
+            item["cert_at"] = datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds") if path else None
+        except OSError:
+            item["cert_at"] = None
+    return {"items": shown, "total": len(items), "page": page, "pages": pages}
+
+
+@router.post("/certificates/fonts", dependencies=[Depends(need("certs"))])
+async def cert_upload_font(admin: AdminUser = Depends(get_admin), file: UploadFile = File()):
+    try:
+        font = certgen.save_font(await file.read(), file.filename or "")
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+    log_action(admin.username, "Tải font chứng nhận", font["name"])
+    return {"font": font, "fonts": certgen.list_fonts()}
+
+
+@router.get("/certificates/fonts/{key}/sample", dependencies=[Depends(need("certs"))])
+def cert_font_sample(key: str):
+    try:
+        data = certgen.font_sample(key)
+    except certgen.CertError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/certificates/fonts/{key}/file", dependencies=[Depends(need("certs"))])
+def cert_font_file(key: str):
+    try:
+        data, ascent, descent = certgen.font_file(key)
+    except certgen.CertError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "private, max-age=86400", "X-Font-Ascent": str(ascent),
+                             "X-Font-Descent": str(descent)})
+
+
+@router.get("/events/{slug}/certificates/background", dependencies=[Depends(need("certs"))])
+def cert_background(event: Event = Depends(admin_event)):
+    conf = certgen.load_config(event.id)
+    if not conf:
+        raise HTTPException(404, "Chưa có mẫu chứng nhận.")
+    try:
+        png = certgen.background(conf, certgen.template_bytes(event.id, conf))
+    except certgen.CertError as exc:
+        raise _cert_error(exc) from None
+    return Response(png, media_type="image/png")
+
+
+@router.get("/events/{slug}/certificates/sample", dependencies=[Depends(need("certs"))])
+def cert_sample(event: Event = Depends(admin_event), bib: str = "", longest: bool = False):
+    """Thông tin để xem thử: VĐV theo BIB, VĐV có họ tên dài nhất, hoặc dữ liệu mẫu."""
+    values, name = _sample_values(event, bib[:32], longest)
+    return {"values": {k: values.get(k, "") for k in certgen.FIELD_KEYS}, "bib": name}
+
+
+@router.delete("/certificates/fonts/{name}", dependencies=[Depends(need("certs"))])
+def cert_delete_font(name: str, admin: AdminUser = Depends(get_admin)):
+    if not certgen.delete_font(name):
+        raise HTTPException(404, "Không tìm thấy font.")
+    log_action(admin.username, "Xoá font chứng nhận", name)
+    return {"fonts": certgen.list_fonts()}
 
 
 @router.post("/events/{slug}/runner-photos/export", dependencies=[Depends(need("certs"))])

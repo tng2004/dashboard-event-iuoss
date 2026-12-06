@@ -126,10 +126,13 @@ async function loadImage(id, path) {
   $(id).src = blobs[id];
 }
 
+const racekitOn = (runner) => !(runner.features && runner.features.racekit === false);
+
 async function renderTerms(runner) {
-  $("terms-card").hidden = !runner.has_terms;
-  $("nav-terms").hidden = !runner.has_terms;
-  if (!runner.has_terms) return;
+  const show = runner.has_terms && racekitOn(runner);   // giải đã xong (tắt "Nhận racekit"): ẩn đơn miễn trừ
+  $("terms-card").hidden = !show;
+  $("nav-terms").hidden = !show;
+  if (!show) return;
   const terms = await (await api(`${base}/terms`)).json();
   $("terms-text").textContent = terms.text;
   $("terms-text-again").textContent = terms.text;
@@ -159,6 +162,7 @@ if ("IntersectionObserver" in window) new IntersectionObserver(checkRead).observ
 
 /* Thẻ VĐV: mã QR dùng cho cả nhận racekit lẫn check-in, nên vẫn hiện sau khi đã nhận đồ. */
 async function renderQr(runner) {
+  if (!racekitOn(runner)) return;   // cả thẻ VĐV đang ẩn
   $("qr-box").hidden = !runner.pickup_enabled;
   $("qr-wait").hidden = runner.pickup_enabled;
   const received = Boolean(runner.shirt_received_at);
@@ -230,11 +234,23 @@ async function render(runner) {
   const on = runner.features || {};
   for (const id of ["photo-card", "cert-card", "nav-photo"]) $(id).hidden = on.certificate === false;
   for (const id of ["find-card", "nav-find"]) $(id).hidden = on.photos === false;
+  // giải đã xong (tắt "Nhận racekit"): chỉ còn chứng nhận, gửi ảnh và tìm ảnh
+  for (const id of ["pass-card", "nav-pass", "emg-card"]) $(id).hidden = on.racekit === false;
   $("photo-at").textContent = runner.photo_at ? `Đã gửi lúc ${when(runner.photo_at)}` : "Bạn chưa gửi ảnh.";
   $("photo-label").firstChild.textContent = runner.photo_at ? "Gửi ảnh khác " : "Chọn ảnh để gửi ";
   $("cert-none").hidden = Boolean(runner.certificate);
   $("cert-link").hidden = !runner.certificate;
-  if (runner.certificate) $("cert-link").href = runner.certificate;
+  $("cert-view").hidden = $("cert-thumb").hidden = !runner.certificate;
+  if (runner.certificate) {
+    $("cert-link").href = runner.certificate;
+    if ($("cert-thumb").dataset.url !== runner.certificate) {
+      $("cert-thumb").dataset.url = runner.certificate;
+      $("cert-thumb-img").src = `${runner.certificate}/view`;
+    }
+    $("cert-view").onclick = $("cert-thumb").onclick = () => openCertLightbox(runner.certificate);
+  }
+  renderProof(runner);
+  renderEmergency(runner);
   show("profile");
   $("photo").hidden = !runner.photo_at;
   await Promise.all([
@@ -242,6 +258,8 @@ async function render(runner) {
     renderQr(runner),
     runner.photo_at ? loadImage("photo", `${base}/photo`).catch(() => { $("photo").hidden = true; }) : null,
   ]);
+  // đánh số lại các mục đang hiện trên thanh chức năng
+  [...$("quick").querySelectorAll("a:not([hidden]) span")].forEach((span, i) => { span.textContent = String(i + 1).padStart(2, "0"); });
 }
 
 function logout() {
@@ -357,6 +375,88 @@ $("terms-accept").onclick = () => run(async () => {
   $("pass-card").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
+/* Chứng nhận: "Xem" hiện ảnh ngay trên trang (máy chủ dựng từ chính file), "Tải" tải file về máy. */
+function openCertLightbox(url) {
+  $("cert-lb-img").src = `${url}/view`;
+  $("cert-lb-dl").href = url;
+  $("cert-lb").hidden = false;
+}
+const closeCertLightbox = () => { $("cert-lb").hidden = true; };
+$("cert-lb-close").onclick = closeCertLightbox;
+$("cert-lb").addEventListener("click", (e) => { if (e.target === $("cert-lb")) closeCertLightbox(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("cert-lb").hidden) closeCertLightbox(); });
+
+/* Minh chứng hoàn thành: giải bật yêu cầu thì chứng nhận chỉ mở sau khi ban tổ chức duyệt ảnh VĐV gửi. */
+const pel = (tag, text = "") => { const node = document.createElement(tag); node.textContent = text; return node; };
+const PROOF_TEXT = {
+  none: ["Bạn chưa gửi minh chứng.", "Gửi ảnh để ban tổ chức duyệt, sau đó bạn sẽ nhận được chứng nhận."],
+  pending: ["Đang chờ ban tổ chức duyệt.", "Bạn có thể gửi lại nếu muốn thay ảnh."],
+  approved: ["Minh chứng đã được duyệt.", "Chứng nhận của bạn đã được mở bên dưới và gửi qua email."],
+  rejected: ["Minh chứng chưa được duyệt.", "Vui lòng gửi lại ảnh khác."],
+};
+function renderProof(runner) {
+  const p = runner.proof || { required: false, status: "none" };
+  const on = p.required && !(runner.features && runner.features.certificate === false);
+  $("proof-card").hidden = !on;
+  if (on) $("photo-card").hidden = true;   // giải cần minh chứng: thay cho mục gửi ảnh
+  $("nav-photo").lastChild.textContent = on ? "Gửi minh chứng nhận chứng nhận" : "Gửi ảnh nhận chứng nhận";
+  $("nav-photo").href = on ? "#proof-card" : "#photo-card";
+  if (!on) return;
+  if (p.medal && p.status !== "approved") {   // đã nhận huy chương ở vạch đích: không cần minh chứng
+    $("proof-state").replaceChildren(pel("b", "Bạn đã nhận huy chương ở vạch đích."),
+      pel("span", "Không cần gửi minh chứng, chứng nhận của bạn được mở bên dưới."));
+    $("proof-state").className = "proof-state approved";
+    $("proof-label").hidden = $("proof-note").hidden = true;
+    $("proof-thumbs").replaceChildren();
+    $("proof-thumbs").dataset.key = "";
+    if (!runner.certificate) $("cert-none").textContent = "Chứng nhận của bạn đang được tạo, vui lòng tải lại trang sau ít phút.";
+    return;
+  }
+  const [title, detail] = PROOF_TEXT[p.status];
+  const lines = [pel("b", title)];
+  if (p.status === "rejected" && p.reason) lines.push(pel("span", `Lý do: ${p.reason}. `));
+  if (p.submitted_at && p.status !== "approved") lines.push(pel("span", `Đã gửi ${p.count} ảnh lúc ${when(p.submitted_at)}. `));
+  lines.push(pel("span", detail));
+  $("proof-state").replaceChildren(...lines);
+  $("proof-state").className = `proof-state ${p.status}`;
+  $("proof-label").hidden = p.status === "approved";
+  $("proof-note").hidden = p.status === "approved";
+  $("proof-label-text").textContent = p.status === "none" ? "Chọn ảnh minh chứng" : "Gửi lại ảnh khác";
+  if (p.status !== "none" && !runner.certificate) {
+    $("cert-none").textContent = p.status === "rejected"
+      ? "Chứng nhận sẽ được mở sau khi minh chứng của bạn được duyệt. Hãy gửi lại minh chứng ở trên."
+      : "Chứng nhận sẽ được mở sau khi ban tổ chức duyệt minh chứng của bạn.";
+  } else if (!runner.certificate) {
+    $("cert-none").textContent = "Gửi minh chứng hoàn thành ở trên để nhận chứng nhận.";
+  }
+  const key = `${p.submitted_at}|${p.count}`;
+  if ($("proof-thumbs").dataset.key !== key) {
+    $("proof-thumbs").dataset.key = key;
+    $("proof-thumbs").replaceChildren();
+    for (let i = 0; i < p.count; i++) {
+      const img = pel("img");
+      img.alt = `Ảnh minh chứng ${i + 1}`;
+      $("proof-thumbs").append(img);
+      api(`${base}/proof/${i}`).then((r) => r.blob()).then((b) => { img.src = URL.createObjectURL(b); }).catch(() => img.remove());
+    }
+  }
+}
+
+$("proof-input").onchange = (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  if (files.length > 3) { status("Chỉ gửi tối đa 3 ảnh. Hãy chọn lại.", true); return; }
+  run(async () => {
+    status("Đang gửi minh chứng…");
+    const form = new FormData();
+    for (const [i, file] of files.entries()) form.append("files", await shrink(file), `minh-chung-${i + 1}.jpg`);
+    const runner = await (await api(`${base}/proof`, { method: "POST", body: form })).json();
+    await render(runner);
+    status("Đã gửi minh chứng. Ban tổ chức sẽ duyệt sớm, kết quả được báo qua email.");
+  });
+};
+
 $("photo-input").onchange = (e) => {
   const file = e.target.files[0];
   e.target.value = "";
@@ -376,6 +476,39 @@ $("logout").onclick = () => { logout(); status(""); };
 run(start);
 
 let me = null;
+/* Người liên hệ khẩn cấp: VĐV tự xem và sửa thông tin của mình. */
+function renderEmergency(runner) {
+  const c = runner.emergency;
+  $("emg-current").replaceChildren(...(c
+    ? [pel("b", c.name), pel("span", ` · ${c.phone}${c.relation ? ` · ${c.relation}` : ""}`)]
+    : [pel("span", "Bạn chưa khai báo người liên hệ khẩn cấp.")]));
+  $("emg-edit").textContent = c ? "Sửa" : "Khai báo người liên hệ khẩn cấp";
+  $("emg-form").hidden = true;
+  $("emg-view").hidden = false;
+}
+$("emg-edit").onclick = () => {
+  const c = me && me.emergency;
+  $("emg-in-name").value = c ? c.name : "";
+  $("emg-in-phone").value = c ? c.phone : "";
+  $("emg-in-rel").value = c ? c.relation : "";
+  $("emg-view").hidden = true;
+  $("emg-form").hidden = false;
+  $("emg-in-name").focus();
+};
+$("emg-cancel").onclick = () => { $("emg-form").hidden = true; $("emg-view").hidden = false; };
+$("emg-form").onsubmit = (e) => {
+  e.preventDefault();
+  run(async () => {
+    const response = await api(`${base}/emergency`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("emg-in-name").value.trim(), phone: $("emg-in-phone").value.trim(),
+        relation: $("emg-in-rel").value.trim() }),
+    });
+    await render(await response.json());
+    status("Đã lưu người liên hệ khẩn cấp.");
+  });
+};
+
 $("proxy-add").onclick = () => openProxyForm(null);
 $("proxy-edit").onclick = () => openProxyForm(me && me.proxy);
 $("proxy-cancel").onclick = () => renderProxy(me);

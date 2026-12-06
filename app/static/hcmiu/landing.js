@@ -295,14 +295,54 @@ function openViewer(index) {
 }
 
 /* ---------- chứng nhận ---------- */
+/* Chứng nhận: "Xem" hiện ảnh ngay trên trang (máy chủ dựng từ chính file), "Tải" tải file về máy. */
+function openCertLightbox(url) {
+  $("cert-lb-img").src = `${url}/view`;
+  $("cert-lb-dl").href = url;
+  $("cert-lb").hidden = false;
+}
+const closeCertLightbox = () => { $("cert-lb").hidden = true; };
+$("cert-lb-close").onclick = closeCertLightbox;
+$("cert-lb").addEventListener("click", (e) => { if (e.target === $("cert-lb")) closeCertLightbox(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("cert-lb").hidden) closeCertLightbox(); });
+
 function showCert(runner) {
   $("cert-login").hidden = true;
   $("cert-view").hidden = false;
   $("c-name").textContent = runner.full_name;
   $("c-bib").textContent = runner.bib;
   $("c-km").textContent = runner.distance || "—";
-  $("c-download").hidden = !runner.certificate;
-  if (runner.certificate) $("c-download").href = runner.certificate;
+  $("c-download").hidden = $("c-view").hidden = !runner.certificate;
+  const card = document.querySelector("#cert-view .cert");
+  card.classList.toggle("real", Boolean(runner.certificate));   // có chứng nhận thật: hiện ảnh thay thẻ minh hoạ
+  card.querySelector("img")?.remove();
+  card.onclick = null;
+  if (runner.certificate) {
+    $("c-download").href = runner.certificate;
+    const img = document.createElement("img");
+    img.alt = "Chứng nhận hoàn thành của bạn";
+    img.src = `${runner.certificate}/view`;
+    card.append(img);
+    card.onclick = $("c-view").onclick = () => openCertLightbox(runner.certificate);
+  }
+  const proof = runner.proof || { required: false, status: "none" };
+  if (proof.required) {   // giải cần minh chứng hoàn thành được duyệt mới nhận chứng nhận
+    if (proof.medal && proof.status !== "approved") {   // đã nhận huy chương ở vạch đích: không cần minh chứng
+      $("c-upload").hidden = true;
+      $("c-state").textContent = runner.certificate ? "Chứng nhận của bạn đã sẵn sàng."
+        : "Bạn đã nhận huy chương. Chứng nhận đang được tạo, vui lòng tải lại trang sau ít phút.";
+      return;
+    }
+    $("c-upload").hidden = Boolean(runner.certificate) || proof.status === "approved";
+    $("c-upload").textContent = proof.status === "none" ? "Gửi minh chứng hoàn thành" : "Xem / gửi lại minh chứng";
+    $("c-state").textContent = runner.certificate ? "Chứng nhận của bạn đã sẵn sàng."
+      : { none: "Gửi minh chứng hoàn thành (1–3 ảnh) ở Không gian Runner để nhận chứng nhận.",
+        pending: "Minh chứng của bạn đang chờ ban tổ chức duyệt. Chứng nhận sẽ được gửi qua email khi duyệt xong.",
+        approved: "Minh chứng đã được duyệt. Chứng nhận đang được chuẩn bị.",
+        rejected: `Minh chứng chưa được duyệt${proof.reason ? ` (${proof.reason})` : ""}. Vui lòng gửi lại ở Không gian Runner.` }[proof.status];
+    return;
+  }
+  $("c-upload").hidden = false;
   $("c-upload").textContent = runner.photo_at ? "Gửi ảnh khác" : "Gửi ảnh để in lên chứng nhận";
   $("c-state").textContent = runner.certificate
     ? "Chứng nhận của bạn đã sẵn sàng."
@@ -345,6 +385,10 @@ function applyFeatures(features) {
   for (const node of document.querySelectorAll("[data-feature]")) {
     node.hidden = !node.dataset.feature.split(" ").some(on);
   }
+  // giải đã xong (tắt "Nhận racekit"): Không gian Runner chỉ còn chứng nhận và ảnh
+  document.querySelector(".rl-sub").textContent = features.racekit === false
+    ? "Xem và tải chứng nhận hoàn thành, gửi ảnh và tìm ảnh của bạn tại giải."
+    : "Xem thông tin đăng ký, xác nhận đơn miễn trừ trách nhiệm và lấy mã QR nhận Race Kit.";
   // "Khám phá thêm" kéo xuống khối đầu tiên còn hiện
   const first = document.querySelector("main > section[data-feature]:not([hidden])");
   $("cue").hidden = !first;

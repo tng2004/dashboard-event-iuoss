@@ -12,7 +12,7 @@ _TMP = Path(tempfile.mkdtemp(prefix="album-yb-test-"))
 # chạy riêng file này: cấu hình giống test_app (chạy chung thì test_app đã đặt trước)
 os.environ.setdefault("DB_URL", f"sqlite:///{(_TMP / 'album.db').as_posix()}")
 for key, value in {"MEDIA_DIR": _TMP / "media", "UPLOAD_DIR": _TMP / "uploads", "CERT_DIR": _TMP / "certs",
-                   "VISITS_FILE": _TMP / "visits.json", "RESTART_FLAG": _TMP / "restart.request"}.items():
+                   "VISITS_FILE": _TMP / "visits.json", "SESSIONS_FILE": _TMP / "sessions.json", "RESTART_FLAG": _TMP / "restart.request"}.items():
     os.environ.setdefault(key, str(value))
 os.environ.setdefault("SECRET_KEY", "khoa-chi-dung-cho-test")
 os.environ.setdefault("CONFIG_CACHE_TTL", "0")

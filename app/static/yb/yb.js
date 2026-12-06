@@ -77,10 +77,21 @@ function toast(msg, err = false) {
 
 /* ---------------- Phiên & gọi API ---------------- */
 
-function getSession() { try { return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || ""; } catch { return ""; } }
+/* Mở thẳng ở dashboard tổng (/yb-admin, không qua server yearbook): dùng chung phiên đăng nhập của trang tổng
+   (khoá "admin:session") và hiện nút về trang chọn sự kiện. Qua yearbook.iuoss.com/admin thì như cũ. */
+const ON_HUB = location.pathname === "/yb-admin";
+const HUB_KEY = "admin:session";
+function getSession() {
+  try {
+    return sessionStorage.getItem(KEY) || localStorage.getItem(KEY)
+      || (ON_HUB ? sessionStorage.getItem(HUB_KEY) || localStorage.getItem(HUB_KEY) : "") || "";
+  } catch { return ""; }
+}
+if (ON_HUB) document.getElementById("hubLink").hidden = false;
 function setSession(v, remember) {
   try {
     sessionStorage.removeItem(KEY); localStorage.removeItem(KEY);
+    if (ON_HUB && !v) { sessionStorage.removeItem(HUB_KEY); localStorage.removeItem(HUB_KEY); }   // hết hạn / đăng xuất
     if (v) (remember ? localStorage : sessionStorage).setItem(KEY, v);
   } catch { /* trình duyệt chặn lưu trữ */ }
 }

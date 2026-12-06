@@ -601,3 +601,12 @@ body.whirl .nav,body.whirl .cue,body.whirl .motes{opacity:0;transition:opacity .
 
 /* mới mở khung đăng nhập: ô nhập ẩn cho tới khi khung quay xong vòng 360° */
 .rl-card.await-spin [data-swap]{visibility:hidden}
+
+/* Chứng nhận thật: ảnh thay cho thẻ minh hoạ, bấm để xem lớn */
+.cert.real{padding:0;background:#fff;cursor:zoom-in;aspect-ratio:1.414}
+.cert.real>*:not(img){display:none}
+.cert.real img{display:block;width:100%;height:100%;object-fit:contain}
+.cert-lb{position:fixed;inset:0;z-index:200;display:grid;grid-template-rows:1fr auto;place-items:center;gap:14px;padding:18px;background:rgba(5,4,30,.92)}
+.cert-lb[hidden]{display:none}
+.cert-lb img{max-width:100%;max-height:calc(100vh - 110px);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.cert-lb-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}

@@ -22,6 +22,7 @@ os.environ["SECRET_KEY"] = "khoa-chi-dung-cho-test"
 os.environ["UPLOAD_DIR"] = str(TMP / "uploads")
 os.environ["CERT_DIR"] = str(TMP / "certs")
 os.environ["VISITS_FILE"] = str(TMP / "visits.json")
+os.environ["SESSIONS_FILE"] = str(TMP / "sessions.json")
 os.environ["RESTART_FLAG"] = str(TMP / "restart.request")
 os.environ["WORKERS"] = "1"
 os.environ["CONFIG_CACHE_TTL"] = "0"   # test gọi thẳng hàm sửa cấu hình (không qua trang quản trị)
@@ -489,6 +490,17 @@ def test_terms_qr_and_shirt_pickup(client):
     assert client.get(f"{runner_url}/me", headers=auth).json()["terms_accepted"] is False
     for page in ("/staff?e=pickup", "/runner?e=pickup", "/static/staff.js"):
         assert client.get(page).status_code == 200
+    with database.SessionLocal.begin() as db:      # mở lại tài khoản quầy đã khoá ở trên
+        db.scalar(select(AdminUser).where(AdminUser.username == "quaypk")).is_active = True
+    staff = {"X-Staff-Session": staff_login("quaypk", "mat-khau-quay").json()["session"]}
+    # tên in trên BIB: không dấu, không phân biệt hoa thường, bỏ qua dấu cách; khớp trọn chữ xếp trước
+    import_runners("pickup", ("Số BIB,Họ tên,Tên BIB,SĐT\n503,Nguyễn Văn Huy,ChiHuy,0933333333\n"
+                              "504,Trần Minh,Huỳnh,0944444444\n505,Lý Tuấn,Tuấn Huy,0955555555\n").encode())
+    assert [r["bib"] for r in search("chi huy").json()["results"]] == ["503"]
+    assert [r["bib"] for r in search("TUAN HUY").json()["results"]] == ["505"]
+    got = search("huy").json()
+    assert [r["bib"] for r in got["results"]] == ["505", "504", "503"] and got["total"] == 3
+    assert got["results"][0]["bib_name"] == "Tuấn Huy" and got["results"][0]["medal_given"] is False
 
 
 def test_runner_emails(client, monkeypatch, tmp_path):
@@ -640,6 +652,48 @@ def test_admin_dashboard(client, monkeypatch):
                        headers=auth).json()["shirt_received_at"] is None
     assert client.get(f"{api}/events/adm/runners/701/photo", headers=auth).status_code == 404
 
+    # thêm VĐV thủ công: chuẩn hoá như CSV, báo trùng BIB, đăng nhập Không gian Runner được, sửa thêm, xoá nhầm
+    add = f"{api}/events/adm/runners"
+    manual = {"bib": " u60100 ", "full_name": "Nguyễn Văn Tay", "bib_name": "Lab 701", "distance": "6 km",
+              "shirt_size": "Nam - XL", "phone": "+84946700300", "birth_date": "1996-09-02",
+              "email": "Tay@Example.com", "category": "Cựu SV · Có huy chương", "id_number": "095096000001"}
+    made = client.post(add, headers=auth, json=manual)
+    assert made.status_code == 200, made.text
+    made = made.json()
+    assert (made["bib"], made["phone"], made["email"], made["birth_date"], made["has_id_number"], made["warnings"]) == \
+        ("U60100", "0946700300", "tay@example.com", "02/09/1996", True, [])
+    assert client.post(add, headers=auth, json=manual).status_code == 409
+    assert client.post(add, headers=auth, json={**manual, "bib": "x-1", "phone": "123"}).status_code == 400
+    assert client.post(add, headers=auth, json={**manual, "bib": "x-1", "birth_date": "31/02/2000"}).status_code == 400
+    assert client.post(add, headers=auth, json={**manual, "bib": "x-1", "email": "sai"}).status_code == 400
+    assert client.post(add, headers=auth, json={**manual, "bib": "!!", }).status_code == 400
+    bare = client.post(add, headers=auth, json={"bib": "799", "full_name": "Chỉ Có Tên"}).json()
+    assert bare["warnings"] and bare["phone"] == ""
+    opts = client.get(f"{add}/options", headers=auth).json()
+    assert "Nam - XL" in opts["sizes"] and "Cựu SV · Có huy chương" in opts["categories"]
+    assert client.get(f"{add}", params={"q": "U60100"}, headers=auth).json()["total"] == 1
+    from sqlalchemy import select as select_
+    with database.SessionLocal() as db:
+        from app import runners as runners_mod
+        from app.db import Event as _Event
+        ev_id = db.scalar(select_(_Event.id).where(_Event.slug == "adm"))
+        assert [r.bib for r in runners_mod.find_for_login(db, ev_id, id_number="095096000001")] == ["U60100"]
+        assert [r.bib for r in runners_mod.find_for_login(db, ev_id, phone="0946700300",
+                                                          birth=__import__("datetime").date(1996, 9, 2))] == ["U60100"]
+    fixed = client.patch(f"{add}/799", headers=auth, json={"birth_date": "01/01/2001", "phone": "0911222333",
+                                                           "category": "Sinh viên", "id_number": ""}).json()
+    assert (fixed["birth_date"], fixed["phone"], fixed["category"], fixed["warnings"]) == \
+        ("01/01/2001", "0911222333", "Sinh viên", [])
+    assert client.patch(f"{add}/U60100", headers=auth, json={"clear_id_number": True}).json()["has_id_number"] is False
+    assert client.post(f"{add}/799/pickup", headers=auth).status_code == 200
+    assert client.delete(f"{add}/799", headers=auth).status_code == 409   # đã nhận đồ thì không xoá
+    client.post(f"{add}/799/pickup", params={"received": False}, headers=auth)
+    assert client.delete(f"{add}/799", headers=auth).status_code == 200
+    assert client.delete(f"{add}/U60100", headers=auth).status_code == 200
+    assert client.get(f"{add}", params={"q": "799"}, headers=auth).json()["total"] == 0
+    actions = [r["action"] for r in client.get(f"{api}/logs", headers=auth).json()["results"]]
+    assert "Thêm VĐV" in actions and "Xoá VĐV" in actions
+
     # người nhận thay: hiện trong danh sách, lọc được, phát áo trên dashboard chỉ cho người đã khai báo
     from datetime import datetime as _dt
 
@@ -781,7 +835,7 @@ def test_feature_toggles_and_permissions(client):
     assert put.status_code == 200 and put.json()["values"]["photos"] is False
     assert client.put(f"{api}/events/flags/features", headers=boss, json={"khong-co": True}).status_code == 400
     listed = {e["slug"]: e for e in client.get("/api/events").json()}["flags"]
-    assert listed["features"] == {"photos": False, "certificate": False, "intro": True, "facts": True,
+    assert listed["features"] == {"photos": False, "certificate": False, "racekit": True, "intro": True, "facts": True,
                                   "schedule": True, "course": True}
     assert client.get("/api/events/flags/bib/901").status_code == 403
     runner = {"X-Runner-Session": client.post("/api/events/flags/runner/login",
@@ -853,6 +907,47 @@ def test_feature_toggles_and_permissions(client):
     assert client.get(f"{api}/logs", headers=boss, params={"since": "hom-qua"}).status_code == 400
     csv_logs = client.get(f"{api}/logs.csv", headers=boss)
     assert csv_logs.status_code == 200 and "Thời gian" in csv_logs.content.decode("utf-8-sig")
+
+
+def test_event_hub(client, monkeypatch):
+    """Dashboard tổng (HUB_HOST): "/" là trang chọn sự kiện; /admin và dashboard Yearbook mở thẳng ở tên miền này;
+    tên miền cũ vẫn chạy như trước."""
+    from app.config import settings
+    from app.db import AdminUser
+
+    add_event("hubrun", TMP, kind="run")
+    add_event("hubgrad", TMP, kind="graduation")
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="hubboss", full_name="Chủ Hub", password_hash=hash_code("mat-khau-chu")))
+    monkeypatch.setattr(settings, "admin_host", "run-dashboard.example.com")
+    monkeypatch.setattr(settings, "hub_host", "event-dashboard.example.com")
+    hub, public = {"host": "event-dashboard.example.com"}, {"host": "run.example.com"}
+
+    page = client.get("/", headers=hub)
+    assert page.status_code == 200 and "hub.js" in page.text and "<script>" not in page.text
+    assert "hub.js" not in client.get("/", headers=public).text   # trang người dùng không đổi
+    old = client.get("/", headers={"host": "run-dashboard.example.com"}, follow_redirects=False)
+    assert old.status_code == 302 and old.headers["location"] == "/admin"   # tên miền cũ vẫn như trước
+
+    login = client.post("/api/admin/login", headers=hub, json={"username": "hubboss", "password": "mat-khau-chu"})
+    auth = {**hub, "X-Admin-Session": login.json()["session"]}
+    data = client.get("/api/admin/hub", headers=auth).json()
+    cards = {e["slug"]: e for e in data["events"]}
+    assert {"hubrun", "hubgrad"} <= set(cards) and cards["hubrun"]["kind"] == "run" and "medals" in cards["hubrun"]
+    assert data["yearbook"]["url"] == "/yb-admin" and "ok" in data["yearbook"]   # Quản trị viên thấy thẻ Yearbook
+    assert data["hosts"]["hub"] == "event-dashboard.example.com"
+    assert client.get("/api/admin/hub", headers=hub).status_code == 401
+    assert client.get("/api/admin/hub", headers={**public, "X-Admin-Session": auth["X-Admin-Session"]}).status_code == 404
+
+    # /admin và dashboard Yearbook (không cần header proxy) mở được ở dashboard tổng, không mở ở tên miền công khai
+    assert client.get("/admin", headers=hub).status_code == 200
+    assert client.get("/yb-admin", headers=hub).status_code == 200
+    assert client.get("/admin/assets/yb.js", headers=hub).status_code == 200
+    assert client.get("/admin/fonts/fonts.css", headers=hub).status_code == 200
+    assert client.get("/yb-admin", headers=public).status_code == 404
+    assert client.get("/admin/assets/yb.js", headers=public).status_code == 404
+    assert client.get("/api/yb/me", headers={**public, "X-Admin-Session": auth["X-Admin-Session"]}).status_code == 404
+    assert client.get("/api/admin/overview", headers=auth).json()["system"]["hub_host"] == "event-dashboard.example.com"
 
 
 def test_staff_page_on_admin_host(client, monkeypatch):
@@ -1103,3 +1198,689 @@ def test_staff_geo_fence(client):
     assert client.post(f"{api}/events/geo/runners/951/pickup", headers=boss).status_code == 200
     client.put(f"{api}/events/geo/geo", headers=boss, json={"on": False, "lat": 10.8777, "lng": 106.8016})
     assert client.get(f"{staff_url}/stats", headers=staff).status_code == 200
+
+
+def test_sessions_survive_restart(tmp_path, monkeypatch):
+    """Phiên admin / quầy: tự gia hạn khi dùng, lưu ra file (chỉ mã đã băm) và nạp lại sau khi khởi động lại."""
+    import time as _time
+
+    from app.limits import SessionStore, load_sessions, save_sessions
+    path = tmp_path / "sessions.json"
+    admin_store = SessionStore(100, 10, sliding=True, hashed=True)
+    key = admin_store.put({"admin_id": 7})
+    gone = admin_store.put({"admin_id": 8})
+    admin_store.pop(gone)
+    save_sessions(path, {"admin": admin_store})
+    assert key not in path.read_text(encoding="utf-8")   # file không chứa mã phiên dùng được
+    again = SessionStore(100, 10, sliding=True, hashed=True)
+    load_sessions(path, {"admin": again})
+    assert again.get(key) == {"admin_id": 7} and again.get(gone) is None
+    # tự gia hạn: dùng trước khi hết hạn thì còn tiếp
+    now = [_time.monotonic()]
+    monkeypatch.setattr("app.limits.time.monotonic", lambda: now[0])
+    short = SessionStore(10, 10, sliding=True)
+    k = short.put(1)
+    now[0] += 8
+    assert short.get(k) == 1
+    now[0] += 8
+    assert short.get(k) == 1        # đã gia hạn ở lần dùng trước
+    now[0] += 11
+    assert short.get(k) is None     # bỏ không quá ttl thì hết
+    load_sessions(tmp_path / "khong-co.json", {"admin": again})   # chưa có file: bỏ qua
+    (tmp_path / "hong.json").write_text("{", encoding="utf-8")
+    load_sessions(tmp_path / "hong.json", {"admin": again})
+
+
+def test_certificate_template(client):
+    """E-certificate theo mẫu (chỉ ghi họ tên): tải mẫu PNG, chỉnh vị trí/font, xem trước, tạo hàng loạt chạy nền, sửa tên thì tạo lại,
+    xoá VĐV có chứng nhận tự tạo, gỡ bản tự tạo; bản gán tay được giữ."""
+    import io
+    import time as _time
+
+    from PIL import Image
+
+    from app import certgen
+    from app.db import AdminUser, Runner
+
+    add_event("cert", TMP, kind="run")
+    import_runners("cert", "Số BIB,Họ tên,SĐT,Cự ly\n3001,Nguyễn Văn An,0901003001,3km\n"
+                           "6002,Trần Thị Bình,0901006002,6km\n6003,Lê Văn Cường,0901006003,6km\n".encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="certboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "certboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    base = f"{api}/events/cert/certificates"
+
+    state = client.get(f"{base}/template", headers=boss).json()
+    assert state["config"] is None and state["stats"] == {"runners": 3, "auto": 0, "manual": 0, "missing": 3}
+    assert client.post(f"{base}/template", headers=boss,
+                       files={"file": ("mau.gif", b"GIF89a", "image/gif")}).status_code == 400
+    buf = io.BytesIO()
+    Image.new("RGBA", (1200, 850), (250, 245, 230, 255)).save(buf, "PNG")
+    state = client.post(f"{base}/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")}).json()
+    conf = state["config"]
+    assert conf["kind"] == "image" and (conf["width"], conf["height"]) == (1200, 850) and len(conf["fields"]) == 1
+    font = state["fonts"][0]["key"]
+    groups = {f["key"]: f["group"] for f in state["fonts"]}
+    assert groups["greatvibes"] == "script" and groups["playfair"] == "serif"     # font sang trọng đi kèm
+    sample_png = client.get(f"{api}/certificates/fonts/greatvibes/sample", headers=boss)
+    assert sample_png.status_code == 200 and sample_png.content[1:4] == b"PNG"
+    assert client.get(f"{api}/certificates/fonts/khong-co/sample", headers=boss).status_code == 404
+    script = {"fields": [{"x": 0.5, "y": 0.5, "size": 0.08, "font": "greatvibes", "color": "#B8902B",
+                          "align": "center", "transform": "none", "max_width": 0.7}], "output": "pdf"}
+    assert client.post(f"{base}/preview", headers=boss, json=script).status_code == 200
+
+    layout = {"fields": [{"text": "{ho_ten}", "x": 0.5, "y": 0.45, "size": 0.08, "font": font, "color": "#112233",
+                          "align": "center", "transform": "upper", "max_width": 0.7}],
+              "output": "png", "dpi": 200}
+    bad = {**layout, "fields": [{**layout["fields"][0], "color": "red"}]}
+    assert client.put(f"{base}/template", headers=boss, json=bad).status_code == 422
+    two = {**layout, "fields": layout["fields"] * 2}          # mỗi loại thông tin chỉ một dòng
+    assert client.put(f"{base}/template", headers=boss, json=two).status_code == 400
+    no_name = {**layout, "fields": [{**layout["fields"][0], "key": "bib"}]}   # luôn phải có họ tên
+    assert client.put(f"{base}/template", headers=boss, json=no_name).status_code == 400
+    four = {**layout, "fields": [{**layout["fields"][0], "key": k} for k in ("ho_ten", "bib", "cu_ly", "bib")]}
+    assert client.put(f"{base}/template", headers=boss, json=four).status_code == 422
+    three = {**layout, "fields": [layout["fields"][0], {**layout["fields"][0], "key": "bib", "prefix": "BIB {", "y": 0.6},
+                                  {**layout["fields"][0], "key": "cu_ly", "suffix": " finisher", "y": 0.7}]}
+    saved3 = client.put(f"{base}/template", headers=boss, json=three).json()["config"]["fields"]
+    assert [f["text"] for f in saved3] == ["{ho_ten}", "BIB {bib}", "{cu_ly} finisher"]
+    preview = client.post(f"{base}/preview", headers=boss, json={**layout, "bib": "3001"})
+    assert preview.status_code == 200 and preview.headers["content-type"] == "image/png"
+    img = Image.open(io.BytesIO(preview.content)).convert("RGB")
+    assert img.size == (1200, 850)
+    # chữ màu #112233 nằm quanh giữa trang, nền giữ nguyên ở góc
+    assert img.getpixel((5, 5)) == (250, 245, 230)
+    assert any(img.getpixel((x, 382)) != (250, 245, 230) for x in range(300, 900, 3))
+    assert client.post(f"{base}/preview", headers=boss, json={**layout, "bib": "9999"}).status_code == 404
+    longest = client.post(f"{base}/preview", headers=boss, json={**layout, "longest": True})
+    assert longest.headers["X-Sample-Bib"] == "3001"          # "Nguyễn Văn An" (13 ký tự, thêm trước "Trần Thị Bình")
+    sample = client.post(f"{base}/preview", headers=boss, json={**layout, "download": True})
+    assert sample.headers["content-type"] == "image/png" and "chung-nhan-mau.png" in sample.headers["content-disposition"]
+    saved = client.put(f"{base}/template", headers=boss, json=layout).json()["config"]
+    assert saved["output"] == "png" and saved["fields"][0]["text"] == "{ho_ten}"
+
+    # bản gán tay của 6003 được giữ khi tạo "VĐV chưa có"
+    manual = TMP / "certs-manual"
+    manual.mkdir(exist_ok=True)
+    (manual / "6003.pdf").write_bytes(b"%PDF-1.4 tay")
+    assign_certificates("cert", manual)
+
+    def wait():
+        for _ in range(200):
+            job = client.get(f"{base}/template", headers=boss).json()["job"]
+            if job and not job["running"]:
+                return job
+            _time.sleep(0.05)
+        raise AssertionError("tạo chứng nhận không xong")
+
+    started = client.post(f"{base}/generate", headers=boss, json={"scope": "missing"})
+    assert started.status_code == 200
+    job = wait()
+    assert (job["done"], job["failed"], job["total"]) == (2, 0, 2)
+    assert client.get(f"{base}/template", headers=boss).json()["stats"] == {"runners": 3, "auto": 2, "manual": 1, "missing": 0}
+    with database.SessionLocal() as db:
+        runners = {r.bib: r for r in db.query(Runner).join(Event).filter(Event.slug == "cert")}
+        token, old_file = runners["3001"].certificate_token, runners["3001"].certificate_file
+    assert certgen.is_auto(old_file) and not certgen.is_auto(runners["6003"].certificate_file)
+    got = client.get(f"/api/events/cert/certificates/{token}")
+    assert got.status_code == 200 and got.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert Image.open(io.BytesIO(got.content)).size == (3840, 2720)   # mẫu 1200×850 được xuất 4K
+    assert client.post(f"{base}/generate", headers=boss, json={"scope": "missing"}).status_code == 400   # không còn ai
+
+    # sửa họ tên: chứng nhận tự tạo được tạo lại (token mới, file cũ bị xoá)
+    edited = client.patch(f"{api}/events/cert/runners/3001", headers=boss, json={"full_name": "Nguyễn Văn Anh"}).json()
+    assert any("tạo lại chứng nhận" in w for w in edited["warnings"]) and edited["certificate_auto"] is True
+    with database.SessionLocal() as db:
+        new_file = db.query(Runner).join(Event).filter(Event.slug == "cert", Runner.bib == "3001").one().certificate_file
+    assert new_file != old_file and not (TMP / "certs" / str(runners["3001"].event_id) / old_file).exists()
+
+    # "auto" theo cự ly chỉ tạo lại bản tự tạo, giữ bản gán tay
+    client.post(f"{base}/generate", headers=boss, json={"scope": "auto", "distance": "6km"})
+    assert wait()["total"] == 1
+    # tạo lẻ một VĐV, rồi xoá được VĐV chỉ có chứng nhận tự tạo
+    assert client.post(f"{api}/events/cert/runners/6002/certificate/generate", headers=boss).status_code == 200
+    # xem lại chứng nhận đã tạo: ảnh JPEG dựng từ chính file (lưu đệm), xoá theo bản chứng nhận
+    view = client.get(f"{api}/events/cert/runners/6002/certificate/view?size=s", headers=boss)
+    assert view.status_code == 200 and view.content[:2] == b"\xff\xd8"
+    assert client.get(f"{api}/events/cert/runners/6002/certificate/view?size=l", headers=boss).status_code == 200
+    assert client.get(f"{api}/events/cert/runners/6002/certificate/view?size=x", headers=boss).status_code == 422
+    thumbs = TMP / "certs" / str(runners["3001"].event_id) / "_thumbs"
+    assert len(list(thumbs.glob("*.jpg"))) == 2
+    rows = client.get(f"{base}/runners?status=cert&q=6002", headers=boss).json()["items"]
+    assert rows[0]["cert_at"]
+    client.post(f"{api}/events/cert/runners/6002/certificate/generate", headers=boss)      # tạo lại: đệm cũ bị xoá
+    assert not list(thumbs.glob("*.jpg"))
+    assert client.delete(f"{api}/events/cert/runners/6003", headers=boss).status_code == 409   # bản gán tay
+    assert client.delete(f"{api}/events/cert/runners/6002", headers=boss).status_code == 200
+    removed = client.delete(f"{base}/auto", headers=boss).json()
+    assert removed["removed"] == 1 and removed["stats"]["manual"] == 1
+    assert client.delete(f"{base}/template", headers=boss).json()["config"] is None
+    assert client.post(f"{base}/generate", headers=boss, json={"scope": "missing"}).status_code == 409
+
+    # font tải lên: chỉ .ttf hợp lệ
+    assert client.post(f"{api}/certificates/fonts", headers=boss,
+                       files={"file": ("x.ttf", b"khong-phai-font", "font/ttf")}).status_code == 400
+
+
+def test_certificate_pdf_template():
+    """Mẫu PDF (cần pypdfium2): xuất PDF chèn chữ vector giữ trang gốc; xuất PNG dựng ảnh theo DPI."""
+    pytest.importorskip("pypdfium2")
+    import io
+
+    import pypdfium2 as pdfium
+    from PIL import Image
+
+    from app import certgen
+
+    buf = io.BytesIO()
+    Image.new("RGB", (842, 595), (240, 236, 220)).save(buf, "PDF", resolution=72)   # A4 ngang, 842×595 pt
+    conf = certgen.set_template(999, buf.getvalue(), "mau.pdf")
+    assert conf["kind"] == "pdf" and round(conf["width"]) == 842 and round(conf["height"]) == 595
+    data = certgen.template_bytes(999, conf)
+    conf["fields"] = [dict(certgen.DEFAULT_FIELD, font=certgen.list_fonts()[0]["key"], y=0.5, size=0.07)]
+    out = certgen.render({**conf, "output": "pdf"}, data, certgen.SAMPLE)
+    pdf = pdfium.PdfDocument(out)
+    text = pdf[0].get_textpage().get_text_range().replace(" ", " ")
+    assert "Nguyễn Thị Thanh Hương" in text and len(pdf) == 1
+    # thêm số BIB và cự ly: mỗi loại một dòng, có chữ đứng trước/sau
+    font = certgen.list_fonts()[0]["key"]
+    conf["fields"] = [certgen.field_from(**{**certgen.DEFAULT_FIELD, "font": font}),
+                      certgen.field_from(**{**certgen.DEFAULT_FIELD, "key": "bib", "prefix": "BIB {x} ", "font": font, "y": 0.65, "size": 0.03}),
+                      certgen.field_from(**{**certgen.DEFAULT_FIELD, "key": "cu_ly", "prefix": "Cự ly ", "suffix": " hoàn thành",
+                                            "font": font, "y": 0.75, "size": 0.03})]
+    text = pdfium.PdfDocument(certgen.render({**conf, "output": "pdf"}, data, certgen.SAMPLE))[0]         .get_textpage().get_text_range().replace(" ", " ")
+    assert "BIB x 6001" in text and "Cự ly 6km hoàn thành" in text and "Nguyễn Thị Thanh Hương" in text
+    png = Image.open(io.BytesIO(certgen.render({**conf, "output": "png"}, data, certgen.SAMPLE)))
+    assert max(png.size) >= 3840 and abs(png.size[0] / png.size[1] - 842 / 595) < 0.01   # tối thiểu 4K
+    assert certgen.preview({**conf, "output": "pdf"}, data, certgen.SAMPLE)[:4] == b"\x89PNG"
+    # hiệu ứng chữ: "Nổi" = bóng + viền ngoài + viền trong + chữ (4 lớp vector), "Viền" = 2 lớp
+    assert [len(certgen.effect_layers({"effect": e})) for e in ("none", "outline", "shadow", "sticker")] == [1, 2, 2, 4]
+    conf["fields"][0].update(effect="sticker", effect_color="#1800AD", effect_color2="#FFFFFF")
+    page = pdfium.PdfDocument(certgen.render({**conf, "output": "pdf"}, data, certgen.SAMPLE))[0]
+    assert sum(1 for o in page.get_objects() if o.type == 1) == 4 + 2
+    # giãn chữ: mỗi ký tự một đối tượng chữ, dòng rộng hơn (dấu tách rời đi cùng chữ cái)
+    assert certgen._clusters("Vỹ A") == ["V", "ỹ", " ", "A"]
+    path = certgen.font_path(conf["fields"][0]["font"])
+    runs = certgen.glyph_runs({"spacing": 0.1}, "ABC", path, 100)
+    assert [p for p, _ in runs] == ["A", "B", "C"] and runs[2][1] > runs[1][1] > 0
+    conf["fields"][0].update(effect="none", spacing=0.05)
+    page = pdfium.PdfDocument(certgen.render({**conf, "output": "pdf"}, data, certgen.SAMPLE))[0]
+    assert sum(1 for o in page.get_objects() if o.type == 1) == len(certgen._clusters("Nguyễn Thị Thanh Hương")) + 2
+    assert certgen.render({**conf, "output": "png"}, data, certgen.SAMPLE)[:4] == b"\x89PNG"
+    certgen.delete_template(999)
+
+
+def test_certificate_email(client, monkeypatch):
+    """Gửi e-certificate qua email: mẫu theo sự kiện, gửi thử, gửi từng VĐV, gửi hàng loạt chạy nền,
+    trạng thái đã gửi / đã gửi bản cũ, danh sách VĐV có lọc."""
+    import io
+    import time as _time
+
+    from PIL import Image
+
+    from sqlalchemy import select
+
+    from app import certmail, mailer
+    from app.config import settings
+    from app.db import AdminUser
+
+    add_event("cmail", TMP, kind="run")
+    import_runners("cmail", ("Số BIB,Họ tên,SĐT,Cự ly,Email\n4001,Phạm Minh Châu,0901004001,3km,chau@example.com\n"
+                             "4002,Đỗ Hà,0901004002,6km,ha@example.com\n4003,Ngô Khang,0901004003,6km,\n").encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="mailboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "mailboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    base = f"{api}/events/cmail/certificates"
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def starttls(self, **k): pass
+        def login(self, *a): pass
+        def quit(self): pass
+        def send_message(self, msg):
+            sent.append(msg)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(settings, "public_url", "https://run.example.com")
+
+    state = client.get(f"{base}/mail", headers=boss).json()
+    assert state["smtp"]["ready"] is False and state["smtp"]["can_edit"] is True
+    assert state["template"]["custom"] is False and "{ho_ten}" in state["template"]["subject"]
+    assert state["counts"]["with_cert"] == 0
+    # mẫu: trường lạ bị từ chối, xem trước điền dữ liệu mẫu
+    bad = {"subject": "Chào {ten_la}", "body": "x", "attach": True}
+    assert client.put(f"{base}/mail", headers=boss, json=bad).status_code == 400
+    prev = client.post(f"{base}/mail/preview", headers=boss, json={"subject": "CN {ho_ten}", "body": "BIB {bib} {link}",
+                                                                     "attach": True}).json()
+    assert prev["subject"] == "CN Nguyễn Thị Thanh Hương" and "https://run.example.com/runner?e=cmail" in prev["text"]
+    tpl = {"subject": "[{su_kien}] Chứng nhận {ho_ten}", "body": "Chào {ho_ten}, BIB {bib}.\nTải lại: {link}", "attach": True}
+    assert client.put(f"{base}/mail", headers=boss, json=tpl).json()["template"]["custom"] is True
+
+    # chưa cấu hình SMTP: không gửi hàng loạt được
+    assert client.post(f"{base}/mail/send", headers=boss, json={}).status_code == 400
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_from", "btc@example.com")
+
+    # tạo chứng nhận cho cả 3 VĐV
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 850), (250, 245, 230)).save(buf, "PNG")
+    client.post(f"{base}/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")})
+    client.post(f"{base}/generate", headers=boss, json={"scope": "missing"})
+    for _ in range(200):
+        if not certgen_running():
+            break
+        _time.sleep(0.05)
+    counts = client.get(f"{base}/mail", headers=boss).json()["counts"]
+    assert counts == {"with_cert": 3, "with_email": 2, "sent": 0, "old": 0, "unsent": 2, "no_email": 1, "locked": 0}
+
+    # gửi thử: dữ liệu mẫu + chứng nhận dựng từ mẫu
+    assert client.post(f"{base}/mail/test", headers=boss, json={**tpl, "to": "sai"}).status_code == 400
+    assert client.post(f"{base}/mail/test", headers=boss, json={**tpl, "to": "test@example.com"}).status_code == 200
+    assert sent[-1]["Subject"].startswith("[Thử]") and sent[-1]["To"] == "test@example.com"
+    assert [p.get_filename() for p in sent[-1].iter_attachments()] == ["Chung-nhan-MAU.pdf"]
+
+    # gửi từng VĐV: thiếu email thì báo lỗi; có email thì đính kèm file 4K
+    r = client.post(f"{api}/events/cmail/runners/4003/certificate/send", headers=boss)
+    assert r.status_code == 400 and "email" in r.json()["detail"]
+    r = client.post(f"{api}/events/cmail/runners/4001/certificate/send", headers=boss)
+    assert r.json() == {"ok": True, "to": "chau@example.com"}
+    msg = sent[-1]
+    assert msg["Subject"] == "[cmail] Chứng nhận Phạm Minh Châu" and msg["To"] == "chau@example.com"
+    assert "BIB 4001" in msg.get_body(("plain",)).get_content()
+    html = msg.get_body(("html",)).get_content()
+    assert 'href="https://run.example.com/runner?e=cmail"' in html and "<script" not in html
+    # mặc định không nhận phản hồi: Trả lời → no-reply trên tên miền gửi, header email tự động, dòng nhắc cuối thư
+    assert "no-reply@example.com" in msg["Reply-To"] and msg["Auto-Submitted"] == "auto-generated"
+    assert certmail.NO_REPLY_NOTE in msg.get_body(("plain",)).get_content()
+    att = {p.get_filename(): p.get_content() for p in msg.iter_attachments()}
+    assert list(att) == ["Chung-nhan-4001.pdf"] and att["Chung-nhan-4001.pdf"].startswith(b"%PDF")
+
+    rows = client.get(f"{base}/runners", headers=boss, params={"status": "sent"}).json()
+    assert [r["bib"] for r in rows["items"]] == ["4001"] and rows["items"][0]["mail"] == "sent"
+    rows = client.get(f"{base}/runners", headers=boss, params={"status": "no_email"}).json()
+    assert [r["bib"] for r in rows["items"]] == ["4003"]
+    rows = client.get(f"{base}/runners", headers=boss, params={"q": "Đỗ Hà"}).json()
+    assert [r["bib"] for r in rows["items"]] == ["4002"] and rows["items"][0]["cert"] == "auto"
+
+    # tự đặt địa chỉ no-reply; tắt thì không có Reply-To no-reply và không có dòng nhắc
+    assert client.put(f"{base}/mail", headers=boss, json={**tpl, "no_reply_to": "khong-hop-le"}).status_code == 400
+    client.put(f"{base}/mail", headers=boss, json={**tpl, "no_reply_to": "khongtraloi@example.com"})
+    client.post(f"{api}/events/cmail/runners/4001/certificate/send", headers=boss)
+    assert "khongtraloi@example.com" in sent[-1]["Reply-To"]
+    client.put(f"{base}/mail", headers=boss, json={**tpl, "no_reply": False})
+    client.post(f"{api}/events/cmail/runners/4001/certificate/send", headers=boss)
+    assert sent[-1]["Reply-To"] is None and certmail.NO_REPLY_NOTE not in sent[-1].get_body(("plain",)).get_content()
+
+    # gửi hàng loạt "chưa gửi": chỉ còn 4002
+    n_before = len(sent)
+    assert client.post(f"{base}/mail/send", headers=boss, json={"scope": "unsent"}).status_code == 200
+    for _ in range(200):
+        if not certmail.job_status().get("running"):
+            break
+        _time.sleep(0.05)
+    job = certmail.job_status()
+    assert (job["total"], job["sent"], job["failed"]) == (1, 1, 0), job
+    assert [m["To"] for m in sent[n_before:]] == ["ha@example.com"]
+    assert client.post(f"{base}/mail/send", headers=boss, json={"scope": "unsent"}).status_code == 400   # không còn ai
+
+    # sửa tên -> chứng nhận được tạo lại -> trạng thái "đã gửi bản cũ", lần gửi "chưa gửi" sau sẽ gửi lại người đó
+    client.patch(f"{api}/events/cmail/runners/4002", headers=boss, json={"full_name": "Đỗ Thu Hà"})
+    counts = client.get(f"{base}/mail", headers=boss).json()["counts"]
+    assert (counts["sent"], counts["old"], counts["unsent"]) == (1, 1, 0)
+    assert certmail.pick(certmail_event_id("cmail"), "unsent") == [runner_id("cmail", "4002")]
+
+    # quyền: không có quyền certs thì không xem được
+    from app.db import AdminRole, AdminUserRole
+    with database.SessionLocal.begin() as db:
+        account = AdminUser(username="mailnobody", full_name="X", password_hash=hash_code("mat-khau-x1"))
+        db.add(account)
+        db.flush()
+        db.add(AdminUserRole(admin_id=account.id, role_id=db.scalar(select(AdminRole.id).where(AdminRole.name == "Nhân viên quầy"))))
+    nobody = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "mailnobody", "password": "mat-khau-x1"})
+              .json()["session"]}
+    assert client.get(f"{base}/mail", headers=nobody).status_code == 403
+
+
+def certgen_running() -> bool:
+    from app import certgen
+    return bool(certgen.job_status().get("running"))
+
+
+def certmail_event_id(slug: str) -> int:
+    from sqlalchemy import select
+    with database.SessionLocal() as db:
+        return db.scalar(select(Event.id).where(Event.slug == slug))
+
+
+def runner_id(slug: str, bib: str) -> int:
+    from sqlalchemy import select
+
+    from app.db import Runner
+    with database.SessionLocal() as db:
+        return db.scalar(select(Runner.id).join(Event, Event.id == Runner.event_id)
+                         .where(Event.slug == slug, Runner.bib == bib))
+
+
+def test_certificate_editor_endpoints(client):
+    """Trang chỉnh vẽ chữ trên trình duyệt: lấy file font + số đo, ảnh nền mẫu (chưa có chữ), dữ liệu xem thử."""
+    import io
+
+    from PIL import Image
+
+    from app.db import AdminUser
+
+    add_event("certed", TMP, kind="run")
+    import_runners("certed", "Số BIB,Họ tên,SĐT,Cự ly\n7001,Hồ Thị Ngọc Bích,0901007001,10km\n".encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="edboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "edboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    base = f"{api}/events/certed/certificates"
+    font = client.get(f"{api}/certificates/fonts/greatvibes/file", headers=boss)
+    assert font.status_code == 200 and len(font.content) > 10000
+    assert int(font.headers["X-Font-Ascent"]) > 0 and int(font.headers["X-Font-Descent"]) >= 0
+    assert client.get(f"{api}/certificates/fonts/khong-co/file", headers=boss).status_code == 404
+    assert client.get(f"{base}/background", headers=boss).status_code == 404       # chưa có mẫu
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 850), (250, 245, 230)).save(buf, "PNG")
+    client.post(f"{base}/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")})
+    bg = Image.open(io.BytesIO(client.get(f"{base}/background", headers=boss).content)).convert("RGB")
+    assert bg.size == (1200, 850) and bg.getpixel((600, 425)) == (250, 245, 230)    # nền trơn, không có chữ
+    sample = client.get(f"{base}/sample", headers=boss, params={"bib": "7001"}).json()
+    assert sample == {"values": {"ho_ten": "Hồ Thị Ngọc Bích", "bib": "7001", "cu_ly": "10km"}, "bib": "7001"}
+    assert client.get(f"{base}/sample", headers=boss).json()["bib"] == "mau"
+    assert client.get(f"{base}/sample", headers=boss, params={"longest": "true"}).json()["bib"] == "7001"
+
+
+def test_certificate_proofs(client, monkeypatch):
+    """Minh chứng hoàn thành: bật theo sự kiện thì VĐV phải gửi 1–3 ảnh, admin duyệt (tạo chứng nhận + email kèm file)
+    hoặc từ chối (ghi lý do, email báo, VĐV gửi lại); chưa duyệt thì không tải / không gửi được chứng nhận."""
+    import io
+    import time as _time
+
+    from PIL import Image
+
+    from sqlalchemy import select
+
+    from app import mailer
+    from app.config import settings
+    from app.db import AdminUser
+
+    add_event("proof", TMP, kind="run")
+    import_runners("proof", ("Số BIB,Họ tên,SĐT,Cự ly,Email,CCCD\n"
+                             "8001,Lâm Gia Huy,0901008001,10km,huy@example.com,001203008001\n"
+                             "8002,Tạ Mỹ Linh,0901008002,5km,linh@example.com,001203008002\n").encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="proofboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api = "/api/admin"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "proofboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def starttls(self, **k): pass
+        def login(self, *a): pass
+        def quit(self): pass
+        def send_message(self, msg):
+            sent.append(msg)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_from", "btc@example.com")
+    monkeypatch.setattr(settings, "public_url", "https://run.example.com")
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 850), (250, 245, 230)).save(buf, "PNG")
+    client.post(f"{api}/events/proof/certificates/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")})
+
+    def login(cccd):
+        return {"X-Runner-Session": client.post("/api/events/proof/runner/login", json={"id_number": cccd}).json()["session"]}
+    huy, linh = login("001203008001"), login("001203008002")
+    jpg = vision.to_jpeg(bib_image("8001"))
+
+    # chưa bật: không yêu cầu minh chứng, không gửi được
+    me = client.get("/api/events/proof/runner/me", headers=huy).json()
+    assert me["proof"]["required"] is False and me["proof"]["status"] == "none"
+    assert client.post("/api/events/proof/runner/proof", headers=huy, files=[("files", ("a.jpg", jpg))]).status_code == 409
+    assert client.put(f"{api}/events/proof/proofs/settings", headers=boss, json={"required": True}).json()["required"] is True
+
+    # chứng nhận gán sẵn cho 8002 (tạo theo mẫu) nhưng bị khoá cho tới khi được duyệt
+    client.post(f"{api}/events/proof/runners/8002/certificate/generate", headers=boss)
+    me = client.get("/api/events/proof/runner/me", headers=linh).json()
+    assert me["certificate"] is None and me["proof"]["required"] is True
+    with database.SessionLocal() as db:
+        from app.db import Runner
+        token = db.scalar(select(Runner.certificate_token).where(Runner.bib == "8002"))
+    assert client.get(f"/api/events/proof/certificates/{token}").status_code == 403
+    assert client.post(f"{api}/events/proof/runners/8002/certificate/send", headers=boss).status_code == 400
+    assert client.get(f"{api}/events/proof/certificates/mail", headers=boss).json()["counts"]["locked"] == 1
+
+    # VĐV gửi minh chứng: tối đa 3 ảnh, gửi lại thay bộ cũ
+    four = [("files", (f"{i}.jpg", jpg)) for i in range(4)]
+    assert client.post("/api/events/proof/runner/proof", headers=huy, files=four).status_code == 400
+    me = client.post("/api/events/proof/runner/proof", headers=huy,
+                     files=[("files", ("a.jpg", jpg)), ("files", ("b.jpg", jpg))]).json()
+    assert me["proof"]["status"] == "pending" and me["proof"]["count"] == 2
+    assert client.get("/api/events/proof/runner/proof/1", headers=huy).headers["content-type"] == "image/jpeg"
+    assert client.get("/api/events/proof/runner/proof/1", headers=linh).status_code == 404   # ảnh của người khác
+    client.post("/api/events/proof/runner/proof", headers=linh, files=[("files", ("c.jpg", jpg))])
+
+    listed = client.get(f"{api}/events/proof/proofs", headers=boss).json()
+    assert listed["counts"] == {"pending": 2, "approved": 0, "rejected": 0, "medal": 0, "none": 0, "total": 2}
+    assert [i["bib"] for i in listed["items"]] == ["8001", "8002"] and listed["reasons"]
+    assert client.get(f"{api}/events/proof/proofs/8001/0", headers=boss).headers["content-type"] == "image/jpeg"
+
+    def wait_mail(count):
+        for _ in range(100):
+            if len(sent) >= count:
+                return
+            _time.sleep(0.05)
+
+    # từ chối phải có lý do; VĐV thấy lý do, được email báo và gửi lại được
+    assert client.post(f"{api}/events/proof/proofs/8001", headers=boss, json={"action": "reject"}).status_code == 400
+    r = client.post(f"{api}/events/proof/proofs/8001", headers=boss,
+                    json={"action": "reject", "reason": "Ảnh mờ, không nhìn rõ"}).json()
+    assert r["counts"]["rejected"] == 1 and "đang gửi email" in r["notes"]
+    wait_mail(1)
+    assert sent[-1]["To"] == "huy@example.com" and "Ảnh mờ" in sent[-1].get_body(("plain",)).get_content()
+    me = client.get("/api/events/proof/runner/me", headers=huy).json()
+    assert me["proof"]["status"] == "rejected" and me["proof"]["reason"] == "Ảnh mờ, không nhìn rõ"
+    me = client.post("/api/events/proof/runner/proof", headers=huy, files=[("files", ("d.jpg", jpg))]).json()
+    assert me["proof"]["status"] == "pending" and me["proof"]["reason"] == ""
+
+    # duyệt: tạo chứng nhận theo mẫu (8001 chưa có) và email kèm file; VĐV tải được
+    r = client.post(f"{api}/events/proof/proofs/8001", headers=boss, json={"action": "approve"}).json()
+    assert "đã tạo chứng nhận" in r["notes"] and "đang gửi email" in r["notes"]
+    wait_mail(2)
+    assert sent[-1]["To"] == "huy@example.com"
+    assert [p.get_filename() for p in sent[-1].iter_attachments()] == ["Chung-nhan-8001.pdf"]
+    me = client.get("/api/events/proof/runner/me", headers=huy).json()
+    assert me["proof"]["status"] == "approved" and me["certificate"]
+    got = client.get(me["certificate"])
+    assert got.status_code == 200 and "attachment" in got.headers["content-disposition"]   # Tải: file về máy
+    view = client.get(me["certificate"] + "/view")                                     # Xem: ảnh hiện trên trang
+    assert view.status_code == 200 and view.headers["content-type"] == "image/jpeg" and view.content[:2] == b"\xff\xd8"
+    assert client.get("/api/events/proof/certificates/khong-co/view").status_code == 404
+    assert client.post("/api/events/proof/runner/proof", headers=huy, files=[("files", ("e.jpg", jpg))]).status_code == 409
+
+    # duyệt nhiều: bỏ qua người không chờ duyệt; không gửi email khi notify = False
+    r = client.post(f"{api}/events/proof/proofs-approve", headers=boss, json={"bibs": ["8001", "8002"], "notify": False}).json()
+    assert r["approved"] == ["8002"] and r["skipped"] == ["8001"] and r["counts"]["approved"] == 2
+    assert client.get("/api/events/proof/runner/me", headers=linh).json()["certificate"]
+
+    # tắt yêu cầu: mọi người tải được như trước; VĐV đã gửi minh chứng thì không xoá nhầm được
+    client.put(f"{api}/events/proof/proofs/settings", headers=boss, json={"required": False})
+    assert client.delete(f"{api}/events/proof/runners/8002", headers=boss).status_code == 409
+    rows = client.get(f"{api}/events/proof/certificates/runners", headers=boss).json()["items"]
+    assert {r["bib"]: r["proof"] for r in rows} == {"8001": "", "8002": ""}
+
+
+def test_medal_unlocks_certificate(client):
+    """Giải bắt buộc minh chứng: VĐV đã nhận huy chương ở vạch đích được mở chứng nhận ngay (tự tạo theo mẫu nếu
+    chưa có), không cần / không gửi được minh chứng; VĐV chưa nhận huy chương vẫn phải gửi ảnh để được duyệt."""
+    import io
+    import time as _time
+
+    from PIL import Image
+    from sqlalchemy import select
+
+    from app.db import AdminUser, Runner
+
+    add_event("hcmo", TMP, kind="run")
+    import_runners("hcmo", ("Số BIB,Họ tên,SĐT,Cự ly,CCCD\n"
+                            "8101,Phan Minh Khoa,0901008101,10km,001203008101\n"
+                            "8102,Đào Thu Hà,0901008102,5km,001203008102\n").encode())
+    set_pickup("hcmo", True)
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="hcmoboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+        for p in db.scalars(select(RunnerProfile).where(RunnerProfile.event_id == db.scalar(
+                select(Event.id).where(Event.slug == "hcmo")))):
+            p.category = "Sinh viên · Có huy chương"
+    api, staff_url = "/api/admin", "/api/events/hcmo/staff"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "hcmoboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    staff = {"X-Staff-Session": client.post(f"{staff_url}/login", json={"username": "hcmoboss", "password": "mat-khau-chu"})
+             .json()["session"]}
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 850), (250, 245, 230)).save(buf, "PNG")
+    client.post(f"{api}/events/hcmo/certificates/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")})
+    client.put(f"{api}/events/hcmo/proofs/settings", headers=boss, json={"required": True})
+
+    def login(cccd):
+        return {"X-Runner-Session": client.post("/api/events/hcmo/runner/login", json={"id_number": cccd}).json()["session"]}
+    khoa, ha = login("001203008101"), login("001203008102")
+    me = client.get("/api/events/hcmo/runner/me", headers=khoa).json()
+    assert me["certificate"] is None and me["proof"]["medal"] is False
+
+    # phát huy chương ở vạch đích: chứng nhận tự tạo trong luồng nền rồi mở ngay cho VĐV
+    token = client.get(f"{staff_url}/runner", params={"bib": "8101"}, headers=staff).json()["token"]
+    assert client.post(f"{staff_url}/medal", json={"token": token}, headers=staff).json()["medal_given_at"]
+    for _ in range(200):
+        me = client.get("/api/events/hcmo/runner/me", headers=khoa).json()
+        if me["certificate"]:
+            break
+        _time.sleep(0.05)
+    assert me["proof"]["medal"] is True and me["proof"]["status"] == "none" and me["certificate"]
+    assert client.get(me["certificate"]).status_code == 200
+    jpg = vision.to_jpeg(bib_image("8101"))
+    no_need = client.post("/api/events/hcmo/runner/proof", headers=khoa, files=[("files", ("a.jpg", jpg))])
+    assert no_need.status_code == 409 and "huy chương" in no_need.json()["detail"]
+
+    # dashboard: đếm riêng, không khoá khi gửi email; người chưa nhận huy chương vẫn bị khoá
+    counts = client.get(f"{api}/events/hcmo/proofs", headers=boss).json()["counts"]
+    assert (counts["medal"], counts["none"]) == (1, 1)
+    rows = client.get(f"{api}/events/hcmo/certificates/runners", headers=boss).json()["items"]
+    assert {r["bib"]: r["proof"] for r in rows} == {"8101": "medal", "8102": "none"}
+    me_ha = client.get("/api/events/hcmo/runner/me", headers=ha).json()
+    assert me_ha["certificate"] is None and me_ha["proof"]["medal"] is False
+    assert client.post("/api/events/hcmo/runner/proof", headers=ha,
+                       files=[("files", ("b.jpg", jpg))]).json()["proof"]["status"] == "pending"
+
+    # trang Huy chương trên dashboard: thống kê theo cự ly, lọc đã nhận / chưa nhận, tìm tên không dấu, xuất CSV
+    medals = client.get(f"{api}/events/hcmo/medals", headers=boss, params={"status": "given"}).json()
+    assert (medals["eligible"], medals["given"], medals["pending"]) == (2, 1, 1)
+    assert [(d["distance"], d["eligible"], d["given"]) for d in medals["by_distance"]] == [("10km", 1, 1), ("5km", 1, 0)]
+    assert [(r["bib"], r["given_by"], r["certificate"]) for r in medals["results"]] == [("8101", "hcmoboss", True)]
+    pending = client.get(f"{api}/events/hcmo/medals", headers=boss, params={"status": "pending", "q": "dao thu ha"}).json()
+    assert [r["bib"] for r in pending["results"]] == ["8102"] and pending["results"][0]["given_at"] is None
+    assert client.get(f"{api}/events/hcmo/medals", headers=boss, params={"status": "all", "distance": "5km"}).json()["total"] == 1
+    csv_text = client.get(f"{api}/events/hcmo/medals.csv", headers=boss, params={"status": "all"}).content.decode("utf-8-sig")
+    assert csv_text.splitlines()[0].startswith("Số BIB") and "8101" in csv_text and "Đã nhận" in csv_text
+
+    # huỷ phát huy chương: chứng nhận lại bị khoá cho tới khi có minh chứng được duyệt
+    client.post(f"{staff_url}/medal/undo", json={"token": token}, headers=staff)
+    me = client.get("/api/events/hcmo/runner/me", headers=khoa).json()
+    assert me["certificate"] is None and me["proof"]["medal"] is False
+    with database.SessionLocal() as db:
+        cert_token = db.scalar(select(Runner.certificate_token).where(Runner.bib == "8101"))
+    assert client.get(f"/api/events/hcmo/certificates/{cert_token}").status_code == 403
+
+    # giải đã xong: tắt "Nhận racekit" thì Không gian Runner không còn mã QR / uỷ quyền, chứng nhận vẫn như cũ
+    assert client.put(f"{api}/events/hcmo/features", headers=boss, json={"racekit": False}).json()["values"]["racekit"] is False
+    me_ha = client.get("/api/events/hcmo/runner/me", headers=ha).json()
+    assert me_ha["pickup_enabled"] is False and me_ha["features"]["racekit"] is False
+    assert client.get("/api/events/hcmo/runner/qr", headers=ha).status_code == 403
+    assert client.get("/api/events/hcmo/runner/qr.png", headers=ha).status_code == 403
+    proxy = {"name": "Đào Văn Bảo", "phone": "0901234567", "id_last4": "1234"}
+    assert client.put("/api/events/hcmo/runner/proxy", headers=ha, json=proxy).status_code == 403
+    assert client.get("/api/site").json() is not None
+
+
+def test_emergency_contact(client):
+    """Người liên hệ khẩn cấp: nhập từ file, VĐV tự sửa; chỉ người có quyền "emergency" bấm xem mới thấy, có nhật ký."""
+    from sqlalchemy import select
+
+    from app.db import AdminLog, AdminRole, AdminUser, AdminUserRole
+
+    add_event("emg", TMP, kind="run")
+    stats = import_runners("emg", ("Số BIB,Họ tên,SĐT,Ngày sinh,Người liên hệ khẩn cấp,SĐT người liên hệ,Mối quan hệ\n"
+                                   "961,Lê E,0901000961,01/02/2003,Lê Văn Bố,+84 912 345 678,Bố\n"
+                                   "962,Trần F,0901000962,02/02/2003,,,\n"
+                                   "963,Vũ G,0901000963,03/02/2003,Vũ Mẹ,12345,Mẹ\n").encode())
+    assert any("963" in w for w in stats["warnings"])     # SĐT sai dạng: cảnh báo, vẫn lưu
+    set_pickup("emg", True)
+    with database.SessionLocal.begin() as db:
+        roles = {r.name: r.id for r in db.scalars(select(AdminRole))}
+        db.add(AdminUser(username="emgchu", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))   # Quản trị viên
+        quay = AdminUser(username="emgquay", full_name="Quầy", password_hash=hash_code("mat-khau-quay"))
+        db.add(quay)
+        db.flush()
+        db.add(AdminUserRole(admin_id=quay.id, role_id=roles["Nhân viên quầy"]))
+
+    staff_url, api = "/api/events/emg/staff", "/api/admin"
+
+    def staff_session(user, password):
+        return {"X-Staff-Session": client.post(f"{staff_url}/login", json={"username": user, "password": password})
+                .json()["session"]}
+
+    boss, quay = staff_session("emgchu", "mat-khau-chu"), staff_session("emgquay", "mat-khau-quay")
+    assert client.get(f"{staff_url}/stats", headers=boss).json()["can_emergency"] is True
+    assert client.get(f"{staff_url}/stats", headers=quay).json()["can_emergency"] is False
+
+    # chi tiết VĐV ở quầy chỉ báo có / không, không kèm nội dung
+    found = client.get(f"{staff_url}/runner", params={"bib": "961"}, headers=boss).json()
+    assert found["has_emergency"] is True and "Lê Văn Bố" not in str(found) and "0912345678" not in str(found)
+    assert client.get(f"{staff_url}/runner", params={"bib": "962"}, headers=boss).json()["has_emergency"] is False
+
+    # bấm xem: cần quyền, có nhật ký
+    assert client.get(f"{staff_url}/emergency", params={"bib": "961"}, headers=quay).status_code == 403
+    seen = client.get(f"{staff_url}/emergency", params={"t": found["token"]}, headers=boss)
+    assert seen.headers["cache-control"] == "no-store"
+    assert seen.json()["contact"] | {"updated_at": None} == {"name": "Lê Văn Bố", "phone": "0912345678",
+                                                            "relation": "Bố", "updated_at": None, "source": "import"}
+    assert client.get(f"{staff_url}/emergency", params={"bib": "963"}, headers=boss).json()["contact"]["phone"] == "12345"
+
+    # dashboard: danh sách / chi tiết VĐV không lộ, chỉ endpoint xem riêng
+    admin_h = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "emgchu", "password": "mat-khau-chu"})
+               .json()["session"]}
+    quay_h = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "emgquay", "password": "mat-khau-quay"})
+              .json()["session"]}
+    assert "Lê Văn Bố" not in client.get(f"{api}/events/emg/runners", headers=admin_h).text
+    assert client.get(f"{api}/events/emg/runners/961/emergency", headers=quay_h).status_code == 403
+    assert client.get(f"{api}/events/emg/runners/961/emergency", headers=admin_h).json()["contact"]["name"] == "Lê Văn Bố"
+    assert client.get(f"{api}/events/emg/runners/962/emergency", headers=admin_h).json()["contact"] is None
+    with database.SessionLocal() as db:
+        logs = [(l.username, l.detail) for l in db.scalars(select(AdminLog).where(AdminLog.action == "Xem liên hệ khẩn cấp"))]
+    assert ("emgchu", "emg BIB 961: Lê E (trang quầy)") in logs and ("emgchu", "emg BIB 961: Lê E (dashboard)") in logs
+    assert not any(u == "emgquay" for u, _ in logs)
+
+    # VĐV tự xem và sửa; nhập lại file không ghi đè bản VĐV tự sửa, ô trống không xoá
+    runner_url = "/api/events/emg/runner"
+    auth = {"X-Runner-Session": client.post(f"{runner_url}/login", json={"phone": "0901000962", "birth_date": "2/2/2003"})
+            .json()["session"]}
+    assert client.get(f"{runner_url}/me", headers=auth).json()["emergency"] is None
+    assert client.put(f"{runner_url}/emergency", headers=auth, json={"name": "A", "phone": "0912"}).status_code == 400
+    me = client.put(f"{runner_url}/emergency", headers=auth,
+                    json={"name": " Trần  Mẹ ", "phone": "0987 654 321", "relation": "Mẹ"}).json()
+    assert me["emergency"] | {"updated_at": None} == {"name": "Trần Mẹ", "phone": "0987654321", "relation": "Mẹ",
+                                                      "updated_at": None, "source": "runner"}
+    import_runners("emg", ("Số BIB,Họ tên,SĐT,Người liên hệ khẩn cấp,SĐT người liên hệ\n"
+                           "961,Lê E,0901000961,,\n962,Trần F,0901000962,Người Khác,0911000000\n").encode())
+    get = lambda bib: client.get(f"{api}/events/emg/runners/{bib}/emergency", headers=admin_h).json()["contact"]  # noqa: E731
+    assert get("961")["name"] == "Lê Văn Bố" and get("962")["name"] == "Trần Mẹ"

@@ -11,11 +11,13 @@ let session = "";
 let current = null;   // VĐV đang hiển thị
 let mode = "pickup";  // quầy đang làm: "pickup" nhận đồ, "checkin" check-in chạy, "medal" phát huy chương
 const ALL_MODES = ["pickup", "checkin", "medal"];
-// Chế độ quầy đang mở. Tạm ẩn "checkin" (check-in chạy) và "medal" (phát huy chương) cho đợt phát Race Kit;
-// thêm lại vào danh sách để hiện. API vẫn giữ nguyên.
-const MODES = ["pickup"];
+// Chế độ quầy đang mở. Tạm ẩn "checkin" (check-in chạy); thêm lại vào danh sách để hiện. API vẫn giữ nguyên.
+// "medal": phát huy chương ở vạch đích, quét mã QR hoặc nhập BIB / CCCD / tên khi VĐV không mang điện thoại.
+const MODES = ["pickup", "medal"];
 let busy = false;
-const options = { scanner: false, autoCheckin: false, beep: true };
+let canEmergency = false;   // tài khoản có quyền "emergency" (máy chủ kiểm tra lại mỗi lần xem)
+// cố định (đã bỏ phần cấu hình máy quét trên trang): luôn có âm báo, không tự xác nhận khi quét
+const options = { autoCheckin: false, beep: true };
 
 /* Camera điện thoại mở mã QR trong tab mới, nên lưu phiên ở localStorage để dùng chung các tab. */
 function stored(key) {
@@ -149,13 +151,88 @@ function resetProxy() {
   $("proxy-on").checked = false;
 }
 
+/* Hai bước: 1 quét / nhập, 2 thông tin VĐV (chỉ hiện một bước để nhân viên dễ nhìn). */
+let doneToken = "";   // VĐV vừa được xác nhận xong trên máy này: báo "đã xong" thay vì cảnh báo "đã nhận"
+let usedCamera = false;
+function showStep(n) {
+  $("step-1").hidden = n !== 1;
+  $("result").hidden = n !== 2;
+  $("step-1-tab").classList.toggle("on", n === 1);
+  $("step-2-tab").classList.toggle("on", n === 2);
+}
+
+/* Về bước 1 để quét người tiếp theo: lần trước quét bằng camera thì mở lại camera luôn. */
+function goScan(withCamera = usedCamera) {
+  current = null;
+  doneToken = "";
+  showMatches([]);
+  showStep(1);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (withCamera && canCamera && $("cam").hidden) {
+    run(async () => { try { await startCamera(); } catch { stopCamera(); } });
+  } else {
+    $("find-bib").focus({ preventScroll: true });
+  }
+}
+
+/* Dòng trạng thái lớn ở đầu bước 2, theo chế độ quầy. */
+function stateLine(runner) {
+  const just = doneToken === runner.token;
+  if (mode === "checkin") {
+    return runner.checked_in_at ? [just ? "✓ Đã check-in xong" : `Đã check-in lúc ${when(runner.checked_in_at)}`, just ? "ok" : "done"]
+      : ["Chưa check-in", "todo"];
+  }
+  if (mode === "medal") {
+    if (!runner.medal) return ["Không đăng ký huy chương", "bad"];
+    return runner.medal_given_at ? [just ? "✓ Đã phát huy chương xong" : `Đã phát huy chương lúc ${when(runner.medal_given_at)}`, just ? "ok" : "done"]
+      : ["Chưa phát huy chương", "todo"];
+  }
+  if (runner.shirt_received_at) {
+    return [just ? `✓ Đã phát đồ xong${runner.proxy_name ? " (nhận thay)" : ""}`
+      : `Đã nhận đồ lúc ${when(runner.shirt_received_at)} · không phát lại`, just ? "ok" : "done"];
+  }
+  return [`Chưa nhận đồ · phát áo size ${runner.shirt_size || "—"}`, "todo"];
+}
+
+/* Người liên hệ khẩn cấp: chỉ tải khi bấm xem (máy chủ ghi nhật ký), đổi VĐV thì ẩn lại. */
+function hideEmergency() {
+  $("emg-info").hidden = true;
+  $("emg-name").textContent = $("emg-rel").textContent = $("emg-call").textContent = "";
+  $("emg-call").removeAttribute("href");
+}
+function renderEmergency(runner) {
+  $("emg-box").hidden = !canEmergency;
+  $("emg-show").hidden = !runner.has_emergency || !$("emg-info").hidden;
+  $("emg-none").hidden = runner.has_emergency;
+}
+$("emg-show").onclick = () => run(async () => {
+  const data = await api(`${base}/emergency?t=${encodeURIComponent(current.token)}`);
+  const c = data.contact;
+  if (!c) { status("VĐV chưa có thông tin người liên hệ khẩn cấp.", true); return; }
+  $("emg-name").textContent = c.name || "—";
+  $("emg-rel").textContent = c.relation ? `(${c.relation})` : "";
+  $("emg-call").textContent = c.phone ? `📞 ${c.phone}` : "Không có số điện thoại";
+  if (c.phone) $("emg-call").href = `tel:${c.phone.replace(/[^0-9+]/g, "")}`;
+  $("emg-info").hidden = false;
+  $("emg-show").hidden = true;
+});
+$("emg-hide").onclick = () => { hideEmergency(); renderEmergency(current); };
+
 function render(runner, scroll = true) {
-  if (!current || current.token !== runner.token) resetProxy();
+  if (!current || current.token !== runner.token) {
+    resetProxy();
+    hideEmergency();
+    if (doneToken !== runner.token) doneToken = "";
+  }
   current = runner;
+  renderEmergency(runner);
   const received = Boolean(runner.shirt_received_at);
   const checked = Boolean(runner.checked_in_at);
-  $("result").hidden = false;
+  if (scroll) showStep(2);
   $("result").classList.toggle("is-done", received);
+  const [stateText, stateKind] = stateLine(runner);
+  $("r-state").textContent = stateText;
+  $("r-state").className = `r-state ${stateKind}`;
   $("r-name").textContent = runner.full_name;
   $("r-bib").textContent = runner.bib;
   $("r-bib-name").textContent = runner.bib_name || "—";
@@ -193,7 +270,7 @@ function render(runner, scroll = true) {
   $("undo").hidden = !received;
   $("checkin").hidden = checked;
   $("checkin-undo").hidden = !checked;
-  if (scroll) $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 async function refreshStats() {
@@ -217,8 +294,12 @@ async function openDesk() {
   const s = await api(`${base}/stats`);
   today = s.today;
   defaultMode = s.default_mode;
+  canEmergency = Boolean(s.can_emergency);
   const [saved, day] = stored("mode").split("|");
-  setMode(day === today && MODES.includes(saved) ? saved : defaultMode);
+  // ngày chạy máy chủ gợi ý "checkin"; check-in đang ẩn thì vào thẳng "Phát huy chương"
+  const fallback = MODES.includes(defaultMode) ? defaultMode
+    : defaultMode === "checkin" && MODES.includes("medal") ? "medal" : MODES[0];
+  setMode(day === today && MODES.includes(saved) ? saved : fallback);
   $("who").textContent = stored("staff-user") ? `Đang đăng nhập: ${stored("staff-user")}` : "";
   await refreshStats();
   const token = params.get("t");
@@ -290,11 +371,14 @@ function showMatches(results) {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
+    // tên in trên BIB to rõ (nhân viên đọc trên áo VĐV), họ tên đầy đủ ở dòng dưới
     const name = document.createElement("strong");
-    name.textContent = `${r.bib} · ${r.full_name}`;
+    name.textContent = `${r.bib} · ${r.bib_name || r.full_name}`;
     const meta = document.createElement("span");
-    meta.textContent = [r.bib_name, r.distance, r.medal ? "có HC" : "không HC", r.received ? "đã nhận đồ" : "chưa nhận đồ"]
-      .filter(Boolean).join(" · ");
+    const state = mode === "medal"
+      ? (!r.medal ? "không có HC" : r.medal_given ? "đã phát HC" : "có HC, chưa phát")
+      : [r.medal ? "có HC" : "không HC", r.received ? "đã nhận đồ" : "chưa nhận đồ"].join(" · ");
+    meta.textContent = [r.bib_name ? r.full_name : "", r.distance, state].filter(Boolean).join(" · ");
     button.append(name, meta);
     button.onclick = () => run(async () => {
       showMatches([]);
@@ -355,13 +439,15 @@ async function lookup(text) {
     if (options.autoCheckin && mode === "medal") await act("medal", {}, `Đã phát huy chương BIB ${runner.bib}.`);
     return;
   }
-  const { results } = await api(`${base}/search?q=${encodeURIComponent(text.trim().slice(0, 100))}`);
+  const { results, total } = await api(`${base}/search?q=${encodeURIComponent(text.trim().slice(0, 100))}`);
   if (results.length === 1) {
     showMatches([]);
     render(await api(`${base}/runner?t=${encodeURIComponent(results[0].token)}`));
   } else {
-    $("result").hidden = true;
+    showStep(1);
     showMatches(results);
+    if (!results.length) status("Không tìm thấy VĐV phù hợp.", true);
+    else if (total > results.length) status(`Có ${total} VĐV khớp, đang hiện ${results.length} người gần đúng nhất. Gõ đầy đủ tên hơn để thu hẹp.`);
   }
 }
 
@@ -373,33 +459,9 @@ $("find").onsubmit = (e) => {
   e.preventDefault();
   const text = $("find-bib").value;
   $("find-bib").value = "";
-  run(() => scan(text)).finally(keepFocus);
+  usedCamera = false;
+  run(() => scan(text));
 };
-
-/* ---------- Máy quét cầm tay: giữ con trỏ ở ô tìm, trừ khi đang nhập ô khác (vd. người nhận thay) ---------- */
-function keepFocus() {
-  if (!options.scanner || $("desk").hidden || !$("cam").hidden) return;
-  const active = document.activeElement;
-  if (active && active.id !== "find-bib" && active.matches("input:not([type=checkbox]), textarea, select")) return;
-  $("find-bib").focus({ preventScroll: true });
-}
-document.addEventListener("click", () => setTimeout(keepFocus, 0));
-$("find-bib").addEventListener("blur", () => setTimeout(keepFocus, 150));
-
-function loadOptions() {
-  try { Object.assign(options, JSON.parse(localStorage.getItem("staff-options") || "{}")); } catch { /* bỏ qua */ }
-  $("opt-scanner").checked = options.scanner;
-  $("opt-auto-checkin").checked = options.autoCheckin;
-  $("opt-beep").checked = options.beep;
-}
-function saveOptions() {
-  options.scanner = $("opt-scanner").checked;
-  options.autoCheckin = $("opt-auto-checkin").checked;
-  options.beep = $("opt-beep").checked;
-  try { localStorage.setItem("staff-options", JSON.stringify(options)); } catch { /* chế độ riêng tư */ }
-  keepFocus();
-}
-for (const id of ["opt-scanner", "opt-auto-checkin", "opt-beep"]) $(id).onchange = saveOptions;
 
 /* ---------- Quét bằng camera ngay trong trang ----------
    Trình duyệt có BarcodeDetector (Chrome Android, macOS) tự đọc QR; máy khác (iPhone, Chrome trên Windows)
@@ -409,9 +471,10 @@ let camTimer = 0;
 const canCamera = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const nativeQr = "BarcodeDetector" in window;
 $("cam-open").hidden = !canCamera;
-$("cam-note").textContent = canCamera
-  ? "Nút \"Quét camera\" quét mã QR ngay trong trang này, không cần mở tab mới."
-  : "Trình duyệt này không mở được camera trong trang: dùng ứng dụng Camera của điện thoại quét mã QR, trang quầy sẽ tự mở đúng VĐV.";
+if (!canCamera) {
+  $("find-hint").textContent = "Trình duyệt này không mở được camera trong trang: dùng ứng dụng Camera của điện thoại "
+    + "quét mã QR (trang quầy tự mở đúng VĐV), hoặc nhập số BIB, số CCCD / hộ chiếu hay tên VĐV rồi bấm Tìm.";
+}
 
 /* Đọc QR của khung hình hiện tại: trả nội dung mã hoặc "". */
 async function makeReader(video) {
@@ -444,7 +507,6 @@ function stopCamera() {
   camStream = null;
   $("cam-video").srcObject = null;
   $("cam").hidden = true;
-  keepFocus();
 }
 
 async function startCamera() {
@@ -461,6 +523,7 @@ async function startCamera() {
       const text = await read();
       if (text && tokenFrom(text)) {
         stopCamera();
+        usedCamera = true;
         run(() => scan(text));
         return;
       }
@@ -480,12 +543,13 @@ $("cam-open").onclick = () => run(async () => {
   }
 });
 $("cam-close").onclick = stopCamera;
-loadOptions();
 
 /* Thao tác ghi; 409 (máy khác vừa làm) thì tải lại thông tin VĐV để thấy trạng thái mới. */
 async function act(path, body, message) {
   try {
-    render(await api(`${base}/${path}`, { json: { token: current.token, ...body } }), false);
+    const runner = await api(`${base}/${path}`, { json: { token: current.token, ...body } });
+    doneToken = path.includes("undo") ? "" : runner.token;
+    render(runner, false);
     status(message);
   } catch (error) {
     if (error.status === 409) render(await api(`${base}/runner?t=${encodeURIComponent(current.token)}`), false);
@@ -503,7 +567,6 @@ $("stat-medals").parentElement.hidden = !MODES.includes("medal");
 const statCount = [...document.querySelectorAll(".stats > div")].filter((d) => !d.hidden).length;
 document.querySelector(".stats").style.gridTemplateColumns = `repeat(${statCount}, 1fr)`;
 $("r-checkin").hidden = $("r-checkin").previousElementSibling.hidden = !MODES.includes("checkin");
-$("opt-auto-checkin").closest("label").hidden = !MODES.includes("checkin") && !MODES.includes("medal");
 $("mode-pickup").onclick = () => setMode("pickup", true);
 $("mode-checkin").onclick = () => setMode("checkin", true);
 $("mode-medal").onclick = () => setMode("medal", true);
@@ -514,22 +577,81 @@ $("give").onclick = () => run(async () => {
   const who = proxy ? ` (nhận thay: ${current.proxy_declared.name})` : "";
   await act("pickup", body, `Đã phát đồ size ${current.shirt_size || "—"} cho BIB ${current.bib}${who}.`);
 });
-// huỷ là thao tác hiếm, dễ bấm nhầm: hỏi lại một lần, ghi rõ BIB và tên
-const sure = (what) => window.confirm(`${what} cho BIB ${current.bib} - ${current.full_name}?`);
-$("undo").onclick = () => {
-  if (!sure("Huỷ xác nhận đã phát đồ")) return;
+/* Hỏi lại trước mọi thao tác huỷ: hộp xác nhận trong trang (không dùng window.confirm, trình duyệt trong
+   Zalo/Facebook có thể chặn), mặc định 2 lần; lần cuối nút "Huỷ" chờ 2 giây mới bấm được để không chạm nhầm 2 lần. */
+function ask({ title, text, yes, stages = 2, who = current }) {
+  return new Promise((resolve) => {
+    const box = $("confirm-box");
+    const button = $("cf-yes");
+    let stage = 1;
+    let timer = 0;
+    const show = () => {
+      clearInterval(timer);
+      const last = stage === stages;
+      $("cf-step").textContent = stages > 1 ? `Xác nhận ${stage}/${stages}` : "Xác nhận";
+      $("cf-title").textContent = stage === 1 ? title : "Kiểm tra lại lần cuối";
+      $("cf-text").textContent = stage === 1 ? text
+        : `Đúng VĐV này chưa? Bấm "${yes}" là ${yes.toLowerCase()} ngay, thao tác được ghi vào nhật ký.`;
+      $("cf-bib").textContent = who ? `BIB ${who.bib}` : "";
+      $("cf-name").textContent = who ? who.full_name : "";
+      $("cf-bib").parentElement.hidden = !who;
+      box.classList.toggle("final", last && stages > 1);
+      if (!last) { button.textContent = "Có, tiếp tục"; button.disabled = false; return; }
+      let wait = stages > 1 ? 2 : 0;
+      const tick = () => {
+        button.disabled = wait > 0;
+        button.textContent = wait > 0 ? `${yes} (${wait})` : yes;
+        if (wait-- <= 0) clearInterval(timer);
+      };
+      tick();
+      if (stages > 1) timer = setInterval(tick, 1000);
+    };
+    const finish = (ok) => {
+      clearInterval(timer);
+      box.oncancel = null;
+      if (box.open) box.close();
+      resolve(ok);
+    };
+    $("cf-no").onclick = () => finish(false);
+    button.onclick = () => { if (stage < stages) { stage += 1; show(); $("cf-no").focus(); } else finish(true); };
+    box.oncancel = (e) => { e.preventDefault(); finish(false); };
+    show();
+    box.showModal();
+    $("cf-no").focus();
+  });
+}
+const undoAsk = (title, text, yes) => ask({ title, text, yes });
+$("undo").onclick = async () => {
+  if (!await undoAsk("Huỷ xác nhận đã phát đồ?",
+    "VĐV sẽ được tính là CHƯA nhận Race Kit. Chỉ huỷ khi bấm nhầm hoặc VĐV chưa thực sự nhận đồ.", "Huỷ phát đồ")) return;
   run(() => act("undo", {}, "Đã huỷ xác nhận phát đồ."));
 };
 $("checkin").onclick = () => run(() => act("checkin", {}, `Đã check-in BIB ${current.bib}.`));
-$("checkin-undo").onclick = () => { if (sure("Huỷ check-in")) run(() => act("checkin/undo", {}, "Đã huỷ check-in.")); };
+$("checkin-undo").onclick = async () => {
+  if (!await undoAsk("Huỷ check-in?", "VĐV sẽ được tính là CHƯA check-in.", "Huỷ check-in")) return;
+  run(() => act("checkin/undo", {}, "Đã huỷ check-in."));
+};
 $("medal-give").onclick = () => run(() => act("medal", {}, `Đã phát huy chương BIB ${current.bib}.`));
-$("medal-undo").onclick = () => { if (sure("Huỷ phát huy chương")) run(() => act("medal/undo", {}, "Đã huỷ phát huy chương.")); };
+$("medal-undo").onclick = async () => {
+  if (!await undoAsk("Huỷ phát huy chương?", "VĐV sẽ được tính là CHƯA nhận huy chương.", "Huỷ phát huy chương")) return;
+  run(() => act("medal/undo", {}, "Đã huỷ phát huy chương."));
+};
+$("back-scan").onclick = () => goScan();
+$("next-runner").onclick = () => goScan();
 
 $("geo-retry").onclick = () => {
   if (geoWatch === null) startGeo();
   run(openDesk);
 };
-$("logout").onclick = () => { logout(); $("result").hidden = true; status(""); };
+$("logout").onclick = async () => {
+  if (!await ask({ title: "Kết thúc ca làm việc?", text: "Máy này sẽ đăng xuất khỏi quầy, lần sau phải đăng nhập lại.",
+    yes: "Kết thúc ca", stages: 1, who: null })) return;
+  stopCamera();
+  logout();
+  current = null;
+  showStep(1);
+  status("");
+};
 
 setMode("pickup");
 run(start);

@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import db as database
 from .config import settings
-from .db import Event, EventSettings, Runner, RunnerProfile
+from .db import Event, EventOption, EventSettings, Runner, RunnerProfile
 from .vision import normalize_bib
 
 # tên cột (đã bỏ dấu, chữ thường) -> trường dữ liệu
@@ -34,6 +34,15 @@ COLUMNS = {
                    "birthday"},
     "email": {"email", "e-mail", "dia chi email", "gmail", "mail"},
     "category": {"doi tuong", "nhom", "phan loai", "loai", "category", "doi tuong tham gia", "loai vdv"},
+    # người liên hệ khẩn cấp, lưu ở event_options (app/emergency.py), chỉ mở khi người có quyền bấm xem
+    "emergency_name": {"nguoi lien he khan cap", "ho ten nguoi lien he khan cap", "ten nguoi lien he khan cap",
+                       "lien he khan cap", "nguoi lien he", "ho ten nguoi lien he", "ten nguoi lien he", "nguoi than",
+                       "ho ten nguoi than", "emergency contact", "emergency contact name"},
+    "emergency_phone": {"sdt khan cap", "so dien thoai khan cap", "sdt nguoi lien he khan cap",
+                        "so dien thoai nguoi lien he khan cap", "sdt nguoi lien he", "so dien thoai nguoi lien he",
+                        "sdt nguoi than", "so dien thoai nguoi than", "emergency phone", "emergency contact phone"},
+    "emergency_relation": {"quan he", "moi quan he", "quan he voi vdv", "moi quan he voi vdv",
+                           "quan he voi nguoi lien he", "relationship", "quan he nguoi lien he khan cap"},
 }
 REQUIRED = ("bib", "full_name", "phone")
 CERT_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
@@ -66,6 +75,12 @@ def name_like(text: str) -> str:
     words = unicodedata.normalize("NFC", text or "").split()
     escaped = [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for w in words]
     return "%" + "%".join(escaped) + "%"
+
+
+def fold_name(text: str) -> str:
+    """Tên để so khớp: bỏ dấu, chữ thường, bỏ mọi dấu cách ("Chí  Huy" -> "chihuy")."""
+    text = unicodedata.normalize("NFD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    return "".join(c for c in text if not unicodedata.combining(c) and not c.isspace()).lower()
 
 
 def normalize_id_number(text: str) -> str:
@@ -190,6 +205,15 @@ def read_rows(raw: bytes) -> list[dict]:
         if "category" in index:
             profile["category"] = get("category")[:50]
         row["profile"] = profile
+        row["emergency"] = None
+        if {"emergency_name", "emergency_phone"} & index.keys() and (get("emergency_name") or get("emergency_phone")):
+            phone = normalize_phone(get("emergency_phone"))
+            if get("emergency_phone") and not re.fullmatch(r"0\d{9,10}", phone):
+                row["warnings"].append(f"Dòng {line} (BIB {row['bib']}): SĐT người liên hệ khẩn cấp "
+                                       f"'{get('emergency_phone')}' không đúng dạng, vẫn lưu nguyên văn")
+                phone = get("emergency_phone")[:20]
+            row["emergency"] = (" ".join(get("emergency_name").split()), phone,
+                                " ".join(get("emergency_relation").split()))
         rows.append(row)
     bad_phones = sum(1 for r in rows if not r["phone"])
     if rows and bad_phones > max(3, len(rows) // 5):
@@ -206,14 +230,17 @@ def _event(db, slug: str) -> Event:
 
 def import_runners(slug: str, raw: bytes) -> dict:
     """Thêm VĐV mới, cập nhật VĐV đã có (theo BIB). Giữ nguyên ảnh, chứng nhận và trạng thái đã có."""
+    from . import emergency
     rows = read_rows(raw)
     stats = {"new": 0, "updated": 0, "not_in_file": 0, "warnings": []}
     with database.SessionLocal.begin() as db:
         event = _event(db, slug)
+        contacts = emergency.all_for_event(db, event.id)
         existing = {r.bib: r for r in db.scalars(select(Runner).where(Runner.event_id == event.id))}
         profiles = {p.runner_id: p for p in db.scalars(select(RunnerProfile).where(RunnerProfile.event_id == event.id))}
         for row in rows:
             extra = row.pop("profile")
+            contact = row.pop("emergency")
             stats["warnings"].extend(row.pop("warnings"))
             if runner := existing.pop(row["bib"], None):
                 for field, value in row.items():
@@ -230,6 +257,10 @@ def import_runners(slug: str, raw: bytes) -> dict:
                 db.add(profile)
             for field, value in extra.items():
                 setattr(profile, field, value)
+            # ô trống không xoá; thông tin VĐV tự sửa ở Không gian Runner được giữ
+            if contact and (contacts.get(runner.id) or {}).get("src") != "runner":
+                db.merge(EventOption(event_id=event.id, key=emergency.key(runner.id),
+                                     value=emergency.dump(*contact, source="import")))
         stats["not_in_file"] = len(existing)  # không xoá, vì có thể đã gửi ảnh hoặc có chứng nhận
     return stats
 
@@ -339,6 +370,8 @@ def assign_certificates(slug: str, folder: Path) -> dict:
             shutil.copyfile(source, target / runner.certificate_file)
             if old:
                 cert_path(event.id, old).unlink(missing_ok=True)
+                for thumb in (target / "_thumbs").glob(f"{old}.*.jpg"):   # ảnh xem lại của bản cũ
+                    thumb.unlink(missing_ok=True)
             stats["assigned"] += 1
         stats["no_certificate"] = sum(1 for r in runners.values() if not r.certificate_file)
     return stats

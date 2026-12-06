@@ -23,10 +23,10 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import admin, face_models, features, permissions, runners, vision, yb_admin
+from . import admin, certgen, emergency, face_models, features, permissions, proofs, runners, vision, yb_admin
 from .config import settings
 from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
-from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore
+from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore, load_sessions, save_sessions
 from .matcher import FaceIndex
 from .security import verify_code
 from .visits import PAGES, Visits
@@ -95,12 +95,16 @@ def create_app() -> FastAPI:
         if not state.visits.loaded:
             await run_in_threadpool(seed_visits, state.visits)
         settings.restart_flag.unlink(missing_ok=True)   # yêu cầu cũ (vd. server đã bị tắt hẳn) không còn tác dụng
+        load_sessions(settings.sessions_file, persistent_sessions(state))
         saver = asyncio.create_task(save_visits_forever(state.visits))
+        session_saver = asyncio.create_task(save_sessions_forever(state))
         watcher = asyncio.create_task(watch_restart_flag())
         yield
         watcher.cancel()
         saver.cancel()
+        session_saver.cancel()
         await run_in_threadpool(state.visits.save)
+        await run_in_threadpool(save_sessions, settings.sessions_file, persistent_sessions(state), True)
         state.pool.shutdown(cancel_futures=True)
 
     app = FastAPI(title="Album sự kiện", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -110,14 +114,16 @@ def create_app() -> FastAPI:
     app.state.search_limit = RateLimiter(settings.search_per_minute)
     app.state.code_fail_limit = RateLimiter(20)
     app.state.runner_sessions = SessionStore(settings.runner_session_ttl, 50000)
-    app.state.staff_sessions = SessionStore(settings.staff_session_ttl, 2000)
+    app.state.staff_sessions = SessionStore(settings.staff_session_ttl, 2000, sliding=True, hashed=True)
     app.state.login_fail_limit = RateLimiter(settings.login_fail_per_minute)
     app.state.scan_limit = RateLimiter(240)   # khung hình camera gửi lên đọc QR, theo phiên quầy
-    app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500)
+    app.state.admin_sessions = SessionStore(settings.admin_session_ttl, 500, sliding=True, hashed=True)
     app.state.admin_fail_limit = RateLimiter(settings.login_fail_per_minute)
     app.state.visits = Visits(settings.visits_file, settings.secret_key)
     app.add_middleware(BodyLimit, max_bytes=int(settings.max_upload_mb * 1024 * 1024),
-                       large_prefix="/api/yb/", large_max_bytes=settings.yb_max_upload_mb * 1024 * 1024)
+                       large_prefix="/api/yb/", large_max_bytes=settings.yb_max_upload_mb * 1024 * 1024,
+                       medium_suffixes=("/certificates/template", "/certificates/fonts"),
+                       medium_max_bytes=int(settings.cert_upload_mb * 1024 * 1024))
     app.add_middleware(Lanes, limit=settings.lane_limit, max_queue=settings.lane_queue, wait=settings.lane_wait,
                        cache=features.CACHE)
 
@@ -126,7 +132,7 @@ def create_app() -> FastAPI:
         """Dashboard Yearbook chỉ mở qua server yearbook (yearbook.iuoss.com/admin), nhận ra nhờ header
         X-YB-Proxy = YB_PROXY_SECRET. Thiếu hoặc sai (kể cả khi chưa đặt bí mật) thì như không tồn tại."""
         path = request.url.path
-        if path == "/yb-admin" or path.startswith("/api/yb/"):
+        if (path == "/yb-admin" or path.startswith("/api/yb/")) and not admin.is_hub(request):   # dashboard tổng: mở thẳng
             given = request.headers.get("x-yb-proxy", "")
             if not settings.yb_proxy_secret or not secrets.compare_digest(given.encode(),
                                                                           settings.yb_proxy_secret.encode()):
@@ -135,8 +141,11 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def admin_host_only(request: Request, call_next):
-        """Có ADMIN_HOST: /admin chỉ mở ở tên miền đó; ở tên miền đó, "/" chuyển tới /admin."""
+        """Có ADMIN_HOST: /admin chỉ mở ở tên miền đó (và HUB_HOST); ở tên miền đó, "/" chuyển tới /admin.
+        Ở HUB_HOST, "/" là trang chọn sự kiện (dashboard tổng)."""
         path = request.url.path
+        if path == "/" and admin.is_hub(request):   # dashboard tổng: trang chọn sự kiện
+            return FileResponse(STATIC / "hub" / "index.html", headers={"Cache-Control": "no-cache"})
         if settings.admin_host:
             is_admin_path = path == "/admin" or path.startswith(("/admin/", "/api/admin/"))
             allowed = admin.admin_host_allowed(request)
@@ -184,6 +193,10 @@ def create_app() -> FastAPI:
     app.include_router(yb_admin.router)
     app.mount("/media", ImmutableFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    # dashboard Yearbook dùng đường dẫn tài nguyên như khi mở qua server yearbook (/admin/assets, /admin/fonts);
+    # ở dashboard tổng nó được phục vụ thẳng từ đây (middleware chỉ cho các đường dẫn /admin/* ở tên miền quản trị)
+    app.mount("/admin/assets", StaticFiles(directory=STATIC / "yb"), name="yb-assets")
+    app.mount("/admin/fonts", StaticFiles(directory=STATIC / "fonts"), name="yb-fonts")
 
     @app.get("/")
     def home(request: Request):
@@ -246,6 +259,20 @@ async def watch_restart_flag():
             log.warning("Có yêu cầu khởi động lại (deploy): dừng server")
             signal.raise_signal(signal.SIGINT)
             return
+
+
+def persistent_sessions(state) -> dict:
+    """Phiên admin và quầy: lưu (đã băm) ra SESSIONS_FILE để khởi động lại (deploy) không đăng xuất ai."""
+    return {"admin": state.admin_sessions, "staff": state.staff_sessions}
+
+
+async def save_sessions_forever(state):
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await run_in_threadpool(save_sessions, settings.sessions_file, persistent_sessions(state))
+        except OSError as exc:
+            log.warning("Không lưu được phiên đăng nhập: %s", exc)
 
 
 async def save_visits_forever(visits: Visits):
@@ -367,7 +394,7 @@ def _list_events():
 def require_feature(event: Event, key: str) -> None:
     """Chức năng đang bị ban tổ chức tạm đóng thì chặn ở máy chủ, không chỉ ẩn trên giao diện."""
     if not features.load(event.id)[key]:
-        name = "Tìm ảnh" if key == "photos" else "Chứng nhận"
+        name = {"photos": "Tìm ảnh", "certificate": "Chứng nhận", "racekit": "Nhận racekit"}.get(key, "Chức năng này")
         raise HTTPException(403, f"{name} đang tạm đóng, ban tổ chức sẽ mở lại sau.")
 
 
@@ -489,13 +516,18 @@ def runner_json(event: Event, runner: Runner):
     proxy = ({"name": proxy.name, "phone": proxy.phone, "id_last4": proxy.id_last4,
               "declared_at": _time(proxy.declared_at)} if proxy else None)
     flags = features.load(event.id)
+    proof_required, proof = proofs.for_runner(event.id, runner.id)
+    medal = proof_required and proofs.has_medal(runner.id)   # nhận huy chương ở vạch đích = đã hoàn thành
+    unlocked = not proof_required or medal or bool(proof and proof["s"] == "approved")   # cần minh chứng được duyệt
     certificate = (f"/api/events/{event.slug}/certificates/{runner.certificate_token}"
-                   if runner.certificate_token and flags["certificate"] else None)
+                   if runner.certificate_token and flags["certificate"] and unlocked else None)
     return {"full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
             "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
             "photo_at": _time(runner.photo_at), "certificate": certificate,
+            "proof": {**proofs.public(proof, medal), "required": proof_required, "max_files": proofs.MAX_FILES},
+            "emergency": emergency.public(emergency.get(event.id, runner.id)),   # thông tin của chính VĐV
             "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
-            "pickup_enabled": features.pickup_ready(event.id, conf),
+            "pickup_enabled": flags["racekit"] and features.pickup_ready(event.id, conf),
             "shirt_received_at": _time(runner.shirt_received_at), "proxy_name": profile.proxy_name,
             "checked_in_at": _time(profile.checked_in_at), "features": flags, "proxy": proxy}
 
@@ -571,6 +603,39 @@ async def runner_upload_photo(request: Request, current=Depends(get_runner), fil
     return runner_json(event, saved)
 
 
+@api.post("/events/{slug}/runner/proof")
+async def runner_upload_proof(request: Request, current=Depends(get_runner), files: list[UploadFile] = File()):
+    """VĐV gửi 1–3 ảnh minh chứng hoàn thành (thay bộ cũ), chờ ban tổ chức duyệt rồi mới nhận chứng nhận."""
+    event, runner = current
+    require_feature(event, "certificate")
+    if not proofs.required(event.id):
+        raise HTTPException(409, "Giải này không yêu cầu gửi minh chứng.")
+    if not 1 <= len(files) <= proofs.MAX_FILES:
+        raise HTTPException(400, f"Gửi từ 1 đến {proofs.MAX_FILES} ảnh.")
+    state = request.app.state
+    throttle(state.detect_limit, request)
+    jpegs = []
+    for file in files:
+        job = partial(vision.normalize_photo, await file.read(), max_pixels=settings.max_upload_pixels,
+                      max_side=settings.runner_photo_max_side)
+        jpegs.append(await run_job(state, job))
+    try:
+        proofs.submit(event.id, runner.id, jpegs)
+    except proofs.ProofError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return runner_json(event, runner)
+
+
+@api.get("/events/{slug}/runner/proof/{index}")
+def runner_proof_file(index: int, current=Depends(get_runner)):
+    event, runner = current
+    try:
+        path = proofs.file_of(event.id, runner.id, index)
+    except proofs.ProofError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return FileResponse(path, media_type="image/jpeg")
+
+
 @api.get("/events/{slug}/runner/terms")
 def runner_terms(current=Depends(get_runner)):
     event, runner = current
@@ -596,6 +661,7 @@ def runner_accept_terms(current=Depends(get_runner)):
 def runner_qr_png(request: Request, current=Depends(get_runner)):
     """Tải mã QR dạng ảnh PNG (lưu vào điện thoại, gửi cho người nhận thay)."""
     event, runner = current
+    require_feature(event, "racekit")
     conf = load_settings(event)
     if not features.pickup_ready(event.id, conf):
         raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
@@ -613,6 +679,7 @@ def runner_qr_png(request: Request, current=Depends(get_runner)):
 def runner_set_proxy(body: ProxyRequest, current=Depends(get_runner)):
     """VĐV khai báo (hoặc sửa) người nhận racekit thay mình."""
     event, runner = current
+    require_feature(event, "racekit")
     name, phone = " ".join(body.name.split()), runners.normalize_phone(body.phone)
     if len(name) < 2:
         raise HTTPException(400, "Nhập họ tên người nhận thay.")
@@ -632,6 +699,7 @@ def runner_set_proxy(body: ProxyRequest, current=Depends(get_runner)):
 @api.delete("/events/{slug}/runner/proxy")
 def runner_clear_proxy(current=Depends(get_runner)):
     event, runner = current
+    require_feature(event, "racekit")
     if runner.shirt_received_at:
         raise HTTPException(409, "Bạn đã nhận racekit, không đổi được người nhận thay.")
     with database.SessionLocal.begin() as db:
@@ -641,10 +709,29 @@ def runner_clear_proxy(current=Depends(get_runner)):
     return runner_json(event, runner)
 
 
+class EmergencyRequest(BaseModel):
+    name: str = Field(max_length=200)
+    phone: str = Field(max_length=32)
+    relation: str = Field(default="", max_length=100)
+
+
+@api.put("/events/{slug}/runner/emergency")
+def runner_set_emergency(body: EmergencyRequest, current=Depends(get_runner)):
+    """VĐV khai báo / sửa người liên hệ khẩn cấp (ban tổ chức chỉ mở xem khi cần)."""
+    event, runner = current
+    try:
+        name, phone, relation = emergency.clean(body.name, body.phone, body.relation)
+    except emergency.EmergencyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    emergency.save(event.id, runner.id, name, phone, relation, "runner")
+    return runner_json(event, runner)
+
+
 @api.get("/events/{slug}/runner/qr")
 def runner_qr(request: Request, current=Depends(get_runner)):
     """Mã QR nhận áo: là đường dẫn tới trang nhân viên, quét bằng camera điện thoại là mở được."""
     event, runner = current
+    require_feature(event, "racekit")
     conf = load_settings(event)
     if not features.pickup_ready(event.id, conf):
         raise HTTPException(404, "Ban tổ chức chưa mở phát áo.")
@@ -681,6 +768,7 @@ def get_staff(request: Request, event: Event = Depends(get_event),
         raise HTTPException(401, "Tài khoản đã bị khoá, hết quyền phát áo hoặc quầy đã đóng. Vui lòng đăng nhập lại.")
     check_staff_geo(event, x_staff_geo)
     request.state.staff_user = account.username
+    request.state.staff_admin_id = account.id
     return event
 
 
@@ -755,7 +843,27 @@ def staff_json(event: Event, runner: Runner):
             "shirt_received_at": _time(runner.shirt_received_at),
             "proxy_name": profile.proxy_name, "proxy_phone": profile.proxy_phone,
             "checked_in_at": _time(profile.checked_in_at), "proxy_declared": load_proxy(runner),
+            "has_emergency": emergency.get(event.id, runner.id) is not None,   # chỉ có / không, nội dung xem riêng
             "token": runners.pickup_token(event.id, runner.id)}
+
+
+def staff_can(request: Request, permission: str) -> bool:
+    with database.SessionLocal() as db:
+        account = db.get(AdminUser, request.state.staff_admin_id)
+        return bool(account and permission in permissions.permissions_of(db, account))
+
+
+@api.get("/events/{slug}/staff/emergency")
+def staff_emergency(request: Request, t: str = "", bib: str = "", event: Event = Depends(get_staff)):
+    """Người liên hệ khẩn cấp: chỉ khi nhân viên bấm xem, tài khoản cần quyền "emergency", có ghi nhật ký."""
+    if not staff_can(request, emergency.PERMISSION):
+        raise HTTPException(403, "Tài khoản này không có quyền xem thông tin khẩn cấp. Liên hệ Quản trị viên.")
+    runner = staff_find(event, t[:64], bib[:32])
+    admin.log_action(request.state.staff_user, "Xem liên hệ khẩn cấp",
+                     f"{event.slug} BIB {runner.bib}: {runner.full_name} (trang quầy)")
+    return JSONResponse({"bib": runner.bib, "full_name": runner.full_name,
+                         "contact": emergency.public(emergency.get(event.id, runner.id))},
+                        headers={"Cache-Control": "no-store"})
 
 
 @api.get("/events/{slug}/staff/runner")
@@ -782,17 +890,39 @@ def staff_search(q: str = "", event: Event = Depends(get_staff)):
                 found[r.id] = r
         if len(q) >= 2 and re.search(r"[^\W\d_]", q):
             like = runners.name_like(q)
+            # tên trên BIB hay viết liền ("ChiHuy") hoặc tách khác danh sách: so cả khi bỏ hết dấu cách
+            tight = runners.name_like(q.replace(" ", ""))
             for r in db.scalars(base.where(or_(Runner.full_name.like(like, escape="\\"),
-                                               Runner.bib_name.like(like, escape="\\")))
-                                .order_by(Runner.bib).limit(30)):
-                found[r.id] = r
+                                               Runner.bib_name.like(like, escape="\\"),
+                                               func.replace(Runner.bib_name, " ", "").like(tight, escape="\\")))
+                                .order_by(Runner.bib).limit(300)):
+                found.setdefault(r.id, r)
+            # so thêm bản bỏ dấu ở Python: SQLite (và collation phân biệt dấu) không coi "tuan" = "Tuấn"
+            key = runners.fold_name(q)
+            extra = [rid for rid, full, nick in db.execute(select(Runner.id, Runner.full_name, Runner.bib_name)
+                                                           .where(Runner.event_id == event.id))
+                     if rid not in found and (key in runners.fold_name(nick) or key in runners.fold_name(full))]
+            for r in db.scalars(base.where(Runner.id.in_(extra[:300]))) if extra else ():
+                found.setdefault(r.id, r)
     if not found:
         raise HTTPException(404, "Không tìm thấy VĐV với số BIB, số CCCD hay tên này.")
-    rows = list(found.values())[:30]
+    # khớp đúng tên trên BIB lên đầu, rồi đúng họ tên, rồi tên trên BIB có trọn chữ đã gõ, rồi bắt đầu bằng chữ đó
+    key = runners.fold_name(q)
+    def rank(r: Runner) -> tuple:
+        bib_name, full = runners.fold_name(r.bib_name), runners.fold_name(r.full_name)
+        words = [runners.fold_name(w) for w in r.bib_name.split()]
+        return (0 if r.bib == vision.normalize_bib(q) else 1 if bib_name == key else 2 if full == key
+                else 3 if key in words else 4 if bib_name.startswith(key) else 5, r.bib)
+    ordered = sorted(found.values(), key=rank)
+    rows = ordered[:30]
     with database.SessionLocal() as db:
+        ids = [r.id for r in rows]
         cats = dict(db.execute(select(RunnerProfile.runner_id, RunnerProfile.category)
-                               .where(RunnerProfile.runner_id.in_([r.id for r in rows]))).all())
-    return {"results": [{"bib": r.bib, "medal": runners.has_medal(cats.get(r.id, "")), "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
+                               .where(RunnerProfile.runner_id.in_(ids))).all())
+        given = set(db.scalars(select(RunnerMedal.runner_id).where(RunnerMedal.runner_id.in_(ids))))
+    return {"total": len(ordered),
+            "results": [{"bib": r.bib, "medal": runners.has_medal(cats.get(r.id, "")), "medal_given": r.id in given,
+                         "full_name": r.full_name, "bib_name": r.bib_name, "distance": r.distance,
                          "received": bool(r.shirt_received_at), "token": runners.pickup_token(event.id, r.id)}
                         for r in rows]}
 
@@ -815,7 +945,7 @@ async def staff_scan(request: Request, event: Event = Depends(get_staff),
 
 
 @api.get("/events/{slug}/staff/stats")
-def staff_stats(event: Event = Depends(get_staff)):
+def staff_stats(request: Request, event: Event = Depends(get_staff)):
     with database.SessionLocal() as db:
         total, received = db.execute(select(func.count(Runner.id), func.count(Runner.shirt_received_at))
                                      .where(Runner.event_id == event.id)).one()
@@ -823,7 +953,7 @@ def staff_stats(event: Event = Depends(get_staff)):
             RunnerProfile.event_id == event.id, RunnerProfile.checked_in_at.is_not(None)))
         medals = db.scalar(select(func.count(RunnerMedal.runner_id)).where(RunnerMedal.event_id == event.id))
     return {"total": total, "received": received, "checked_in": checked_in, "medals": medals, "default_mode": features.desk_mode(event.slug),
-            "today": date.today().isoformat()}
+            "today": date.today().isoformat(), "can_emergency": staff_can(request, emergency.PERMISSION)}
 
 
 @api.post("/events/{slug}/staff/pickup")
@@ -910,6 +1040,8 @@ def staff_medal(body: PickupRequest, request: Request, event: Event = Depends(ge
         raise HTTPException(409, f"BIB {runner.bib} đã nhận huy chương lúc {at}"
                                  f"{f' (do {medal.given_by} phát)' if medal and medal.given_by else ''}.") from None
     admin.log_action(request.state.staff_user, "Phát huy chương", f"{event.slug} BIB {runner.bib} ({runner.distance})")
+    if not runner.certificate_file:   # đã về đích: mở chứng nhận ngay, tạo theo mẫu nếu chưa có (luồng nền)
+        certgen.queue_missing(event.id, runner.id)
     return staff_json(event, runner)
 
 
@@ -924,9 +1056,8 @@ def staff_medal_undo(body: PickupRequest, request: Request, event: Event = Depen
     return staff_json(event, runner)
 
 
-@api.get("/events/{slug}/certificates/{token}")
-def certificate(slug: str, token: str):
-    # Mở bằng thẻ <a> nên không gửi được header; token ngẫu nhiên đóng vai trò chìa khoá (như ảnh gốc).
+def _certificate_file(slug: str, token: str):
+    """(VĐV, đường dẫn file) của chứng nhận theo token, đã kiểm tra chức năng bật và minh chứng được duyệt."""
     with database.SessionLocal() as db:
         row = db.execute(select(Event, Runner).join(Runner, Runner.event_id == Event.id)
                          .where(Event.slug == slug, Event.is_active, Runner.certificate_token == token)).first()
@@ -934,10 +1065,30 @@ def certificate(slug: str, token: str):
         raise HTTPException(404, "Không tìm thấy chứng nhận.")
     event, runner = row
     require_feature(event, "certificate")
+    if not proofs.can_download(event.id, runner.id):
+        raise HTTPException(403, "Chứng nhận chỉ mở sau khi minh chứng hoàn thành của bạn được ban tổ chức duyệt.")
     path = runners.cert_path(event.id, runner.certificate_file)
     if not path.is_file():
         raise HTTPException(404, "Không tìm thấy chứng nhận.")
+    return event, runner, path
+
+
+@api.get("/events/{slug}/certificates/{token}")
+def certificate(slug: str, token: str):
+    # Mở bằng thẻ <a> nên không gửi được header; token ngẫu nhiên đóng vai trò chìa khoá (như ảnh gốc).
+    _, runner, path = _certificate_file(slug, token)
     return FileResponse(path, filename=f"chung-nhan-{runner.bib}{path.suffix}")
+
+
+@api.get("/events/{slug}/certificates/{token}/view")
+def certificate_view(slug: str, token: str):
+    """Ảnh JPEG của chứng nhận để xem ngay trên trang (không tải file). Cùng điều kiện với link tải."""
+    event, runner, _ = _certificate_file(slug, token)
+    try:
+        path = certgen.thumbnail(event.id, runner.certificate_file, "l")
+    except certgen.CertError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
 app = create_app()
