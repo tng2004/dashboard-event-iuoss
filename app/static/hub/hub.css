@@ -106,4 +106,17 @@ button, input { font: inherit; color: inherit; }
   .who, .brand small { display: none; }
   .wrap { padding: 20px 14px 40px; }
   .cards { grid-template-columns: 1fr; }
+  /* thêm nút VI / EN thì thanh trên tràn ở 360–375 px: nút Đăng xuất chỉ còn biểu tượng (chữ vẫn cho trình đọc màn hình) */
+  .top, .top-right { gap: 8px; }
+  #logout { width: 34px; padding: 0; }
+  #logout span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+
+/* Chọn ngôn ngữ VI / EN */
+.lang { display: inline-flex; padding: 2px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2, #f7f7fd); }
+.lang button { min-width: 34px; height: 28px; padding: 0 8px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 12px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.lang button.on { background: var(--indigo); color: #fff; }
+.top .lang { border-color: rgba(255, 255, 255, .2); background: transparent; }
+.top .lang button { color: #d8d7f7; }
+.top .lang button.on { background: #fff; color: var(--night, #12103f); }
+.login-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

@@ -4,8 +4,118 @@
 
 const $ = (id) => document.getElementById(id);
 const KEY = "admin:session";
-const fmt = new Intl.NumberFormat("vi-VN");
+/* ---------- Ngôn ngữ: tiếng Việt (mặc định) / tiếng Anh, chọn ở nút VI / EN, nhớ trong localStorage.
+   Chuỗi gốc tiếng Việt là khoá; lời nhắn từ máy chủ (lỗi, tên sự kiện, vai trò tự đặt) giữ nguyên. ---------- */
+const LANG_KEY = "hub:lang";
+const EN = {
+  "Dashboard sự kiện — IU": "Event dashboard — IU",
+  "Trường Đại học Quốc tế · ĐHQG-HCM": "International University · VNU-HCM",
+  "Dashboard sự kiện": "Event dashboard",
+  "Đăng nhập một lần để quản lý giải chạy, lễ tốt nghiệp và Yearbook.": "Sign in once to manage races, graduation and the Yearbook.",
+  "Tên đăng nhập": "Username",
+  "Mật khẩu": "Password",
+  "Ghi nhớ trên máy này": "Remember me on this device",
+  "Đăng nhập": "Sign in",
+  "Đăng xuất": "Sign out",
+  "Làm mới số liệu": "Refresh figures",
+  "Chọn sự kiện để mở dashboard quản lý. Có thể quay lại trang này bằng nút \"Tất cả sự kiện\" trong mỗi dashboard.":
+    "Choose an event to open its dashboard. The \"Tất cả sự kiện\" (All events) button in each dashboard brings you back here.",
+  "Chưa có sự kiện nào bạn được quản lý.": "There are no events you can manage yet.",
+  "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.": "Your session has expired, please sign in again.",
+  "Có lỗi, vui lòng thử lại.": "Something went wrong, please try again.",
+  "Đăng nhập không thành công.": "Sign-in failed.",
+  "Đã cập nhật số liệu.": "Figures updated.",
+  "Xin chào, {name}": "Hello, {name}",
+  "Giải chạy": "Races",
+  "Lễ tốt nghiệp": "Graduation",
+  "Sự kiện": "Event",
+  "Đang mở": "Open",
+  "Đã đóng": "Closed",
+  "Ảnh buổi lễ Yearbook": "Yearbook ceremony photos",
+  "Vận động viên": "Runners",
+  "Đã nhận racekit": "Race kits collected",
+  "Đã nhận huy chương": "Medals handed out",
+  "Chứng nhận": "Certificates",
+  "Ảnh đã xử lý": "Photos processed",
+  "Khuôn mặt": "Faces",
+  "Ảnh lỗi": "Failed photos",
+  "Mở dashboard": "Open dashboard",
+  "Trang": "Site",
+  "Trang người dùng": "Public site",
+  "Ảnh kỷ yếu": "Yearbook photos",
+  "Sinh viên có ảnh": "Students with photos",
+  "Chưa có ảnh": "Without photos",
+  "Ảnh buổi lễ": "Ceremony photos",
+  "{n} khuôn mặt": "{n} faces",
+  "Yearbook đang hoạt động": "Yearbook is running",
+  "Lỗi kết nối Yearbook": "Cannot reach Yearbook",
+  "Tìm ảnh buổi lễ: đang mở": "Ceremony photo search: open",
+  "Tìm ảnh buổi lễ: đã đóng": "Ceremony photo search: closed",
+  "Lễ tốt nghiệp & Yearbook 2026": "Graduation & Yearbook 2026",
+  "Ảnh kỷ yếu sinh viên, mã 6 số, ảnh buổi lễ": "Student yearbook photos, 6-digit codes, ceremony photos",
+  "Chưa đọc được dữ liệu Yearbook: {error}": "Could not read Yearbook data: {error}",
+  "Trang Yearbook": "Yearbook site",
+  "Đợt chứng nhận": "Certificate batches",
+  "Người nhận": "Recipients",
+  "Đã tạo": "Generated",
+  "Đã gửi email": "Emailed",
+  "Workshop · hội thảo · sự kiện": "Workshops · seminars · events",
+  "{n} trang tra cứu đang mở": "{n} lookup pages open",
+  "Gần đây: {list}": "Recent: {list}",
+  "Tạo đợt chứng nhận cho workshop / sự kiện: tải mẫu PDF, nhập danh sách, tạo hàng loạt, tải ZIP, gửi email.":
+    "Create certificate batches for workshops and events: upload a PDF template, import a list, generate in bulk, download a ZIP, send emails.",
+  "Chứng nhận sự kiện & workshop": "Event & workshop certificates",
+  "E-certificate theo mẫu, danh sách tuỳ ý": "Template-based e-certificates, any recipient list",
+  "Lễ tốt nghiệp & Yearbook": "Graduation & Yearbook",
+  "Sự kiện khác": "Other events",
+  // vai trò mặc định (app/permissions.py); vai trò tự đặt giữ nguyên tên
+  "Quản trị viên": "Administrator",
+  "Điều hành": "Operator",
+  "Nhân viên quầy": "Desk staff",
+  "Chỉ xem": "Viewer",
+  "Yearbook – Quản lý": "Yearbook – Manager",
+  "Yearbook – Biên tập ảnh": "Yearbook – Photo editor",
+  "Yearbook – Chỉ xem": "Yearbook – Viewer",
+};
+let lang = (() => { try { return localStorage.getItem(LANG_KEY) === "en" ? "en" : "vi"; } catch { return "vi"; } })();
+function t(vi, vars = {}) {
+  const text = lang === "en" && EN[vi] ? EN[vi] : vi;
+  return text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+}
+let fmt = new Intl.NumberFormat("vi-VN");
 const n = (v) => fmt.format(v || 0);
+let lastData = null;
+
+/* Chữ cố định trong HTML: phần tử có data-i18n (nội dung) và data-i18n-attr (thuộc tính, vd. "aria-label title"). */
+function applyLang() {
+  document.documentElement.lang = lang;
+  fmt = new Intl.NumberFormat(lang === "en" ? "en-US" : "vi-VN");
+  document.title = t("Dashboard sự kiện — IU");
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    if (!node.dataset.vi) node.dataset.vi = node.textContent.trim();
+    node.textContent = t(node.dataset.vi);
+  }
+  for (const node of document.querySelectorAll("[data-i18n-attr]")) {
+    for (const attr of node.dataset.i18nAttr.split(" ")) {
+      const key = "vi" + attr.replace(/(^|-)(\w)/g, (m, d, c) => c.toUpperCase());
+      if (!(key in node.dataset)) node.dataset[key] = node.getAttribute(attr) || "";
+      node.setAttribute(attr, t(node.dataset[key]));
+    }
+  }
+  for (const b of document.querySelectorAll("[data-lang]")) {
+    const on = b.dataset.lang === lang;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  if (lastData) render(lastData);
+}
+for (const b of document.querySelectorAll("[data-lang]")) {
+  b.onclick = () => {
+    lang = b.dataset.lang;
+    try { localStorage.setItem(LANG_KEY, lang); } catch { /* chế độ riêng tư */ }
+    applyLang();
+  };
+}
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 let session = "";
 
@@ -58,10 +168,10 @@ async function api(path, options = {}) {
     store("");
     session = "";
     showLogin();
-    throw new Error("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.");
+    throw new Error(t("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại."));
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Có lỗi, vui lòng thử lại.");
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : t("Có lỗi, vui lòng thử lại."));
   return data;
 }
 
@@ -82,7 +192,7 @@ $("login-form").onsubmit = async (e) => {
       body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Đăng nhập không thành công.");
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : t("Đăng nhập không thành công."));
     session = data.session;
     store(session, $("login-remember").checked);
     $("login-pass").value = "";
@@ -101,7 +211,7 @@ $("logout").onclick = async () => {
   showLogin();
 };
 
-$("refresh").onclick = () => load().then(() => toast("Đã cập nhật số liệu.")).catch((er) => toast(er.message, true));
+$("refresh").onclick = () => load().then(() => toast(t("Đã cập nhật số liệu."))).catch((er) => toast(er.message, true));
 
 /* ---------- Thẻ ---------- */
 const KIND = {
@@ -109,13 +219,13 @@ const KIND = {
 };
 
 function stat(label, value, sub) {
-  return el("div", {}, el("dt", { text: label }), el("dd", {}, value, sub ? el("small", { text: ` ${sub}` }) : null));
+  return el("div", {}, el("dt", { text: t(label) }), el("dd", {}, value, sub ? el("small", { text: ` ${sub}` }) : null));
 }
 
 function eventCard(e, publicUrl) {
   const [kindName, kindClass, kindIcon] = KIND[e.kind] || KIND.other;
-  const tags = [el("span", { class: `tag ${e.is_active ? "ok" : "off"}`, text: e.is_active ? "Đang mở" : "Đã đóng" })];
-  if (e.yearbook_ceremony) tags.push(el("span", { class: "tag info", text: "Ảnh buổi lễ Yearbook" }));
+  const tags = [el("span", { class: `tag ${e.is_active ? "ok" : "off"}`, text: t(e.is_active ? "Đang mở" : "Đã đóng") })];
+  if (e.yearbook_ceremony) tags.push(el("span", { class: "tag info", text: t("Ảnh buổi lễ Yearbook") }));
   let stats;
   if (e.kind === "run") {
     stats = [
@@ -136,12 +246,12 @@ function eventCard(e, publicUrl) {
   return el("article", { class: "card" },
     el("div", { class: "card-head" },
       el("span", { class: `badge ${kindClass}` }, icon(kindIcon)),
-      el("div", {}, el("h3", { text: e.name }), el("p", { text: `${kindName} · ${e.slug}` }))),
+      el("div", {}, el("h3", { text: e.name }), el("p", { text: `${t(kindName)} · ${e.slug}` }))),
     el("div", { class: "tags" }, ...tags),
     el("dl", { class: "stats" }, ...stats),
     el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: open }, "Mở dashboard", icon("arrow", "ico sm")),
-      el("a", { class: "btn ghost", href: site, target: "_blank", rel: "noopener", title: "Trang người dùng" }, icon("external", "ico sm"), "Trang")));
+      el("a", { class: "btn primary", href: open }, t("Mở dashboard"), icon("arrow", "ico sm")),
+      el("a", { class: "btn ghost", href: site, target: "_blank", rel: "noopener", title: t("Trang người dùng") }, icon("external", "ico sm"), t("Trang"))));
 }
 
 /* Lễ tốt nghiệp và Yearbook là một (không liên quan giải chạy): một thẻ, mở dashboard Yearbook,
@@ -151,52 +261,57 @@ function yearbookCard(y, ceremony) {
     ? [stat("Ảnh kỷ yếu", n(y.photos)), stat("Sinh viên có ảnh", n(y.owners), `/ ${n(y.students)}`),
       stat("Chưa có ảnh", n(y.missing))]
     : [];
-  if (ceremony) stats.push(stat("Ảnh buổi lễ", n(ceremony.photos), ceremony.faces ? `${n(ceremony.faces)} khuôn mặt` : ""));
-  const tags = [el("span", { class: `tag ${y.ok ? "ok" : "err"}`, text: y.ok ? "Yearbook đang hoạt động" : "Lỗi kết nối Yearbook" })];
+  if (ceremony) stats.push(stat("Ảnh buổi lễ", n(ceremony.photos), ceremony.faces ? t("{n} khuôn mặt", { n: n(ceremony.faces) }) : ""));
+  const tags = [el("span", { class: `tag ${y.ok ? "ok" : "err"}`, text: t(y.ok ? "Yearbook đang hoạt động" : "Lỗi kết nối Yearbook") })];
   if (ceremony) tags.push(el("span", { class: `tag ${ceremony.is_active ? "ok" : "off"}`,
-    text: ceremony.is_active ? "Tìm ảnh buổi lễ: đang mở" : "Tìm ảnh buổi lễ: đã đóng" }));
+    text: t(ceremony.is_active ? "Tìm ảnh buổi lễ: đang mở" : "Tìm ảnh buổi lễ: đã đóng") }));
   return el("article", { class: "card" },
     el("div", { class: "card-head" },
       el("span", { class: "badge yearbook" }, icon("cap")),
-      el("div", {}, el("h3", { text: "Lễ tốt nghiệp & Yearbook 2026" }),
-        el("p", { text: "Ảnh kỷ yếu sinh viên, mã 6 số, ảnh buổi lễ" }))),
+      el("div", {}, el("h3", { text: t("Lễ tốt nghiệp & Yearbook 2026") }),
+        el("p", { text: t("Ảnh kỷ yếu sinh viên, mã 6 số, ảnh buổi lễ") }))),
     el("div", { class: "tags" }, ...tags),
     stats.length ? el("dl", { class: "stats" }, ...stats) : null,
-    y.ok ? null : el("p", { class: "note", text: `Chưa đọc được dữ liệu Yearbook: ${y.error}` }),
+    y.ok ? null : el("p", { class: "note", text: t("Chưa đọc được dữ liệu Yearbook: {error}", { error: y.error }) }),
     el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: y.url }, "Mở dashboard", icon("arrow", "ico sm")),
-      el("a", { class: "btn ghost", href: "https://yearbook.iuoss.com", target: "_blank", rel: "noopener", title: "Trang Yearbook" },
-        icon("external", "ico sm"), "Trang")));
+      el("a", { class: "btn primary", href: y.url }, t("Mở dashboard"), icon("arrow", "ico sm")),
+      el("a", { class: "btn ghost", href: "https://yearbook.iuoss.com", target: "_blank", rel: "noopener", title: t("Trang Yearbook") },
+        icon("external", "ico sm"), t("Trang"))));
 }
 
 /* Chứng nhận sự kiện / workshop: module riêng (/cert-admin), không gắn giải chạy hay Yearbook. */
 function certCard(c) {
   const stats = [stat("Đợt chứng nhận", n(c.batches)), stat("Người nhận", n(c.recipients)),
     stat("Đã tạo", n(c.made), c.recipients ? `${pct(c.made, c.recipients)}%` : ""), stat("Đã gửi email", n(c.mailed))];
-  const tags = [el("span", { class: "tag info", text: "Workshop · hội thảo · sự kiện" })];
-  if (c.public) tags.push(el("span", { class: "tag ok", text: `${n(c.public)} trang tra cứu đang mở` }));
+  const tags = [el("span", { class: "tag info", text: t("Workshop · hội thảo · sự kiện") })];
+  if (c.public) tags.push(el("span", { class: "tag ok", text: t("{n} trang tra cứu đang mở", { n: n(c.public) }) }));
   const latest = c.latest.length
-    ? el("p", { class: "note soft", text: "Gần đây: " + c.latest.map((b) => `${b.name} (${n(b.made)}/${n(b.recipients)})`).join(" · ") })
-    : el("p", { class: "note soft", text: "Tạo đợt chứng nhận cho workshop / sự kiện: tải mẫu PDF, nhập danh sách, tạo hàng loạt, tải ZIP, gửi email." });
+    ? el("p", { class: "note soft", text: t("Gần đây: {list}", { list: c.latest.map((b) => `${b.name} (${n(b.made)}/${n(b.recipients)})`).join(" · ") }) })
+    : el("p", { class: "note soft", text: t("Tạo đợt chứng nhận cho workshop / sự kiện: tải mẫu PDF, nhập danh sách, tạo hàng loạt, tải ZIP, gửi email.") });
   return el("article", { class: "card" },
     el("div", { class: "card-head" },
       el("span", { class: "badge cert" }, icon("award")),
-      el("div", {}, el("h3", { text: "Chứng nhận sự kiện & workshop" }),
-        el("p", { text: "E-certificate theo mẫu, danh sách tuỳ ý" }))),
+      el("div", {}, el("h3", { text: t("Chứng nhận sự kiện & workshop") }),
+        el("p", { text: t("E-certificate theo mẫu, danh sách tuỳ ý") }))),
     el("div", { class: "tags" }, ...tags),
     el("dl", { class: "stats" }, ...stats),
     latest,
     el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: c.url }, "Mở dashboard", icon("arrow", "ico sm"))));
+      el("a", { class: "btn primary", href: c.url }, t("Mở dashboard"), icon("arrow", "ico sm"))));
 }
 
 async function load() {
   const data = await api("/hub");
   $("login").hidden = true;
   $("app").hidden = false;
+  lastData = data;
+  render(data);
+}
+
+function render(data) {
   const name = data.me.full_name || data.me.username;
-  $("who").textContent = `${name} · ${data.me.role}`;
-  $("hello").textContent = `Xin chào, ${name}`;
+  $("who").textContent = `${name} · ${t(data.me.role)}`;
+  $("hello").textContent = t("Xin chào, {name}", { name });
   // hai mảng riêng: giải chạy (dashboard /admin) và lễ tốt nghiệp + Yearbook (dashboard /yb-admin)
   const byActive = (a, b) => b.is_active - a.is_active;
   const ceremony = data.yearbook ? data.events.find((e) => e.yearbook_ceremony) : null;
@@ -209,10 +324,11 @@ async function load() {
     ["Sự kiện khác", others.map((e) => eventCard(e, data.public_url))],
   ].filter(([, cards]) => cards.length);
   $("cards").replaceChildren(...groups.map(([title, cards]) =>
-    el("section", { class: "group" }, el("h3", { class: "group-title", text: title }), el("div", { class: "cards" }, ...cards))));
+    el("section", { class: "group" }, el("h3", { class: "group-title", text: t(title) }), el("div", { class: "cards" }, ...cards))));
   $("empty").hidden = groups.length > 0;
 }
 
+applyLang();
 session = stored();
 if (session) load().catch((error) => { if (!$("login").hidden) return; toast(error.message, true); });
 else showLogin();
