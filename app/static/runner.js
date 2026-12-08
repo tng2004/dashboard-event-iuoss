@@ -917,6 +917,7 @@ function openViewer(index) {
   fs.current = (index + fs.results.length) % fs.results.length;
   $("viewer-img").src = fs.results[fs.current].preview;
   $("download").href = fs.results[fs.current].download;
+  showViewerBibs(fs.results[fs.current]);
   if (!$("viewer").open) $("viewer").showModal();
 }
 $("prev").onclick = () => openViewer(fs.current - 1);
@@ -926,3 +927,19 @@ $("viewer").addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") openViewer(fs.current - 1);
   if (e.key === "ArrowRight") openViewer(fs.current + 1);
 });
+
+/* Số BIB có trong ảnh (máy chủ đã đối chiếu với danh sách VĐV), kèm tên in trên BIB. */
+function showViewerBibs(photo) {
+  const box = $("viewer-bibs");
+  const bibs = (photo && photo.bibs) || [];
+  box.hidden = !bibs.length;
+  box.replaceChildren(...bibs.map((x) => {
+    const chip = document.createElement("span");
+    const num = document.createElement("b");
+    num.textContent = x.bib;
+    chip.append(num);
+    if (x.name) chip.append(" " + x.name);
+    return chip;
+  }));
+  if (bibs.length) box.prepend("Số BIB trong ảnh:");
+}

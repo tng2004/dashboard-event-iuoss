@@ -383,6 +383,22 @@ def photo_json(event: Event, token: str, **extra):
     return {"id": token, "thumb": f"{base}_t.jpg", "preview": f"{base}_p.jpg", "download": download, **extra}
 
 
+def photo_bibs(event_id: int, photo_ids) -> dict[int, list[dict]]:
+    """Số BIB đọc được trong từng ảnh (đã đối chiếu danh sách VĐV) kèm tên in trên BIB, để hiện khi xem ảnh."""
+    if not photo_ids:
+        return {}
+    with database.SessionLocal() as db:
+        rows = db.execute(select(Bib.photo_id, Bib.number, Runner.bib_name)
+                          .outerjoin(Runner, (Runner.event_id == Bib.event_id) & (Runner.bib == Bib.number))
+                          .where(Bib.event_id == event_id, Bib.photo_id.in_(list(photo_ids)))
+                          .order_by(Bib.number)).all()
+    out: dict[int, list[dict]] = {}
+    for pid, number, name in rows:
+        if all(x["bib"] != number for x in out.get(pid, [])):
+            out.setdefault(pid, []).append({"bib": number, "name": name or ""})
+    return out
+
+
 api = APIRouter(prefix="/api")
 
 
@@ -455,8 +471,9 @@ def search(body: SearchRequest, request: Request, event: Event = Depends(get_eve
     with database.SessionLocal() as db:
         tokens = dict(db.execute(select(Photo.id, Photo.token)
                                  .where(Photo.id.in_([f[0] for f in found]), Photo.status == "done")).all())
+    bibs = photo_bibs(event.id, tokens) if event.bib_enabled else {}
     return {"total": total, "results": [
-        photo_json(event, tokens[pid], people=[chosen[p] for p in people])
+        photo_json(event, tokens[pid], people=[chosen[p] for p in people], bibs=bibs.get(pid, []))
         for pid, _score, people in found if pid in tokens]}
 
 
@@ -472,12 +489,13 @@ def search_bib(number: str, request: Request, event: Event = Depends(get_event))
     # gõ nhầm ký tự đầu (vd. "130120" thay vì "I30120") vẫn tìm đúng BIB đã đăng ký
     known = features.CACHE.get(("bibs", event.id), lambda: runners.known_bibs(event.id))
     numbers = {number, vision.snap_bib(number, known)}
-    stmt = (select(Photo.token).join(Bib, Bib.photo_id == Photo.id)
+    stmt = (select(Photo.id, Photo.token).join(Bib, Bib.photo_id == Photo.id)
             .where(Bib.event_id == event.id, Bib.number.in_(numbers), Photo.status == "done")
-            .group_by(Photo.token, Photo.rel_path).order_by(Photo.rel_path).limit(settings.max_results))
+            .group_by(Photo.id, Photo.token, Photo.rel_path).order_by(Photo.rel_path).limit(settings.max_results))
     with database.SessionLocal() as db:
-        tokens = db.scalars(stmt).all()
-    return {"total": len(tokens), "results": [photo_json(event, t) for t in tokens]}
+        rows = db.execute(stmt).all()
+    bibs = photo_bibs(event.id, [pid for pid, _ in rows])
+    return {"total": len(rows), "results": [photo_json(event, t, bibs=bibs.get(pid, [])) for pid, t in rows]}
 
 
 @api.get("/events/{slug}/photos/{token}/original")

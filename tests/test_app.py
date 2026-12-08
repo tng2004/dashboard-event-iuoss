@@ -2315,7 +2315,7 @@ def test_fix_photo_bibs_and_search(client):
     add_event("snap-run", source, bib_enabled=True)
     with database.SessionLocal.begin() as db:
         ev = db.scalar(select(Event).where(Event.slug == "snap-run"))
-        db.add(Runner(event_id=ev.id, bib="I30120", full_name="A", phone="0900000000"))
+        db.add(Runner(event_id=ev.id, bib="I30120", full_name="A", bib_name="Nhật", phone="0900000000"))
         p = Photo(event_id=ev.id, rel_path="a.jpg", path_hash="s" * 64, file_size=1, mtime_ns=1,
                   token="s" * 32, status="done")
         db.add(p)
@@ -2328,7 +2328,8 @@ def test_fix_photo_bibs_and_search(client):
     assert fix_photo_bibs(event_id) == {"checked": 3, "changed": 0, "merged": 1, "dropped": 1}
     with database.SessionLocal() as db:
         assert sorted(db.scalars(select(Bib.number).where(Bib.event_id == event_id))) == ["I30120"]
-    assert client.get("/api/events/snap-run/bib/I30120").json()["total"] == 1
+    found = client.get("/api/events/snap-run/bib/I30120").json()
+    assert found["total"] == 1 and found["results"][0]["bibs"] == [{"bib": "I30120", "name": "Nhật"}]   # hiện khi xem ảnh
     assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1
 
 

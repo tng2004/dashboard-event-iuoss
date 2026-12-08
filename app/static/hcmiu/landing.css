@@ -610,3 +610,9 @@ body.whirl .nav,body.whirl .cue,body.whirl .motes{opacity:0;transition:opacity .
 .cert-lb[hidden]{display:none}
 .cert-lb img{max-width:100%;max-height:calc(100vh - 110px);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .cert-lb-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+
+/* Số BIB trong ảnh khi xem lớn */
+.viewer-bibs { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; justify-content: center; margin: 0 0 12px; font-size: 13px; color: rgba(255,255,255,.75); }
+.viewer-bibs span { padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #fff; }
+.viewer-bibs b { font-weight: 700; letter-spacing: .02em; color: #d6f56b; }
+.viewer-bibs[hidden] { display: none; }

@@ -291,6 +291,7 @@ function openViewer(index) {
   current = (index + results.length) % results.length;
   $("viewer-img").src = results[current].preview;
   $("download").href = results[current].download;
+  showViewerBibs(results[current]);
   if (!$("viewer").open) $("viewer").showModal();
 }
 
@@ -626,4 +627,20 @@ if (!calm && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
     cover.style.setProperty("--px", "0");
     cover.style.setProperty("--py", "0");
   });
+}
+
+/* Số BIB có trong ảnh (máy chủ đã đối chiếu với danh sách VĐV), kèm tên in trên BIB. */
+function showViewerBibs(photo) {
+  const box = $("viewer-bibs");
+  const bibs = (photo && photo.bibs) || [];
+  box.hidden = !bibs.length;
+  box.replaceChildren(...bibs.map((x) => {
+    const chip = document.createElement("span");
+    const num = document.createElement("b");
+    num.textContent = x.bib;
+    chip.append(num);
+    if (x.name) chip.append(" " + x.name);
+    return chip;
+  }));
+  if (bibs.length) box.prepend("Số BIB trong ảnh:");
 }
