@@ -254,20 +254,12 @@ async function start() {
     ? "Gửi một tấm selfie hoặc nhập số BIB, hệ thống sẽ tìm những khoảnh khắc có bạn."
     : "Gửi một tấm selfie, hệ thống sẽ tìm những khoảnh khắc có bạn.";
   $("tabs").hidden = !event_.bib;
-  // khu chức năng cho VĐV: có khi đã nhập danh sách VĐV
-  $("hub").hidden = !event_.runners;
   $("finder-title").hidden = !event_.runners;
-  for (const link of document.querySelectorAll(".hub-link")) {
-    link.href = "/runner?e=" + encodeURIComponent(event_.slug);
-  }
   if (!event_.photos) {
     $("lead").textContent = event_.runners
       ? "Ảnh sự kiện sẽ có sau ngày diễn ra. Trước đó, vận động viên có thể xem thông tin, xác nhận điều khoản và lấy mã QR nhận áo."
       : "Ảnh sự kiện sẽ được cập nhật sau khi sự kiện diễn ra.";
   }
-  $("hub-terms").hidden = !event_.terms;
-  $("hub-qr").hidden = !event_.pickup;
-  $("hub-cert").hidden = Boolean(event_.features && event_.features.certificate === false);
   accessCode = event_.needs_code ? storedCode() : "";
   const locked = event_.needs_code && !accessCode;
   $("code-box").hidden = !locked;
