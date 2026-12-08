@@ -7,8 +7,8 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=29">
-  <script src="/static/admin/admin.js?v=44" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=30">
+  <script src="/static/admin/admin.js?v=45" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -37,6 +37,7 @@
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-10 6L2 7"/></symbol>
     <symbol id="i-toggle" viewBox="0 0 24 24"><rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2"/></symbol>
+    <symbol id="i-survey" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
   </svg>
 
@@ -102,6 +103,7 @@
           <button type="button" data-view="import"><svg class="ico"><use href="#i-upload"/></svg><span>Nhập dữ liệu</span></button>
           <button type="button" data-view="photos"><svg class="ico"><use href="#i-image"/></svg><span>Ảnh</span></button>
           <button type="button" data-view="certs"><svg class="ico"><use href="#i-award"/></svg><span>E-certificate</span></button>
+          <button type="button" data-view="survey"><svg class="ico"><use href="#i-survey"/></svg><span>Khảo sát</span></button>
         </div>
         <div class="nav-group">
           <p class="nav-head">Hệ thống</p>
@@ -762,39 +764,10 @@
             </div>
           </div>
 
-          <div id="sv-card" class="card pf-card sv-card" hidden>
-            <div class="card-head">
-              <h3>Khảo sát trước khi nhận chứng nhận</h3>
-              <label class="check pf-switch"><input type="checkbox" id="sv-required"><span><b>Bắt buộc</b> VĐV gửi khảo sát ở Không gian Runner mới nhận chứng nhận</span></label>
-            </div>
-            <p class="muted small" id="sv-help"></p>
-            <div class="sv-top">
-              <div class="seg" id="sv-tabs" role="group" aria-label="Khảo sát">
-                <button type="button" data-v="results">Kết quả</button>
-                <button type="button" data-v="edit">Bộ câu hỏi</button>
-              </div>
-              <button type="button" id="sv-csv" class="btn ghost sm"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
-            </div>
-            <div id="sv-results" class="sv-results"></div>
-            <div id="sv-editor" class="sv-editor" hidden>
-              <label class="field"><span>Tiêu đề</span><input id="sv-e-title" maxlength="200" autocomplete="off"></label>
-              <label class="field"><span>Lời mở đầu</span><textarea id="sv-e-intro" rows="4" maxlength="3000"></textarea></label>
-              <div id="sv-e-list" class="sv-e-list"></div>
-              <div class="row">
-                <span class="muted small">Thêm câu hỏi:</span>
-                <button type="button" class="btn ghost sm" data-add="grid">Lưới chấm điểm</button>
-                <button type="button" class="btn ghost sm" data-add="single">Chọn một</button>
-                <button type="button" class="btn ghost sm" data-add="multi">Chọn nhiều</button>
-                <button type="button" class="btn ghost sm" data-add="text">Tự luận</button>
-              </div>
-              <label class="field"><span>Lời cảm ơn (VĐV thấy sau khi gửi)</span><textarea id="sv-e-thanks" rows="4" maxlength="3000"></textarea></label>
-              <p class="result-box" id="sv-e-warn" hidden></p>
-              <div class="row">
-                <button type="button" id="sv-e-save" class="btn primary">Lưu bộ câu hỏi</button>
-                <button type="button" id="sv-e-default" class="btn ghost">Dùng mẫu HCMIU Run 2026</button>
-                <span id="sv-e-dirty" class="tag warn" hidden>Chưa lưu</span>
-              </div>
-            </div>
+          <div id="cert-sv-note" class="card sv-note" hidden>
+            <svg class="ico"><use href="#i-survey"/></svg>
+            <p class="grow"><b>Khảo sát đang bật.</b> VĐV phải gửi khảo sát ở Không gian Runner mới xem / tải chứng nhận và được gửi email chứng nhận.</p>
+            <button type="button" class="btn ghost sm" data-goto="survey">Mở mục Khảo sát</button>
           </div>
 
           <div id="cv-viewer" class="pf-viewer cv-viewer" hidden role="dialog" aria-modal="true" aria-label="Xem chứng nhận">
@@ -928,6 +901,85 @@
             </div>
           </div>
 
+        </section>
+
+        <!-- Khảo sát VĐV trước khi nhận chứng nhận (app/surveys.py) -->
+        <section data-page="survey" hidden>
+          <div class="stats">
+            <div class="stat card"><span>Đã gửi khảo sát</span><b id="sv-s-done">0</b><div class="bar"><i id="sv-s-bar"></i></div><small id="sv-s-done-sub"></small></div>
+            <div class="stat card"><span>Chưa gửi</span><b id="sv-s-none">0</b><small id="sv-s-none-sub"></small></div>
+            <div class="stat card"><span>Khảo sát</span><b id="sv-s-state">—</b><small id="sv-s-state-sub"></small></div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>Cài đặt</h3></div>
+              <label class="check pf-switch sv-switch"><input type="checkbox" id="sv-required"><span><b>Bắt buộc</b> VĐV gửi khảo sát ở Không gian Runner mới nhận chứng nhận</span></label>
+              <p class="muted small" id="sv-help"></p>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Theo cự ly</h3></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Cự ly</th><th class="num">Số VĐV</th><th class="num">Đã gửi</th><th class="num">Tỉ lệ</th><th class="w-bar"></th></tr></thead><tbody id="sv-dist"></tbody></table></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="seg sv-tabs" id="sv-tabs" role="group" aria-label="Khảo sát">
+              <button type="button" data-v="results">Kết quả</button>
+              <button type="button" data-v="people">Từng VĐV</button>
+              <button type="button" data-v="edit">Bộ câu hỏi</button>
+            </div>
+            <div id="sv-pane-results" class="sv-pane">
+              <div class="toolbar">
+                <select id="sv-r-distance" aria-label="Lọc kết quả theo cự ly"><option value="">Mọi cự ly</option></select>
+                <span class="grow muted small" id="sv-r-sub"></span>
+                <button type="button" id="sv-csv" class="btn ghost"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
+              </div>
+              <div id="sv-results" class="sv-results"></div>
+            </div>
+            <div id="sv-pane-people" class="sv-pane" hidden>
+              <form id="sv-filter" class="toolbar">
+                <label class="search"><svg class="ico sm"><use href="#i-search"/></svg><input id="sv-q" placeholder="Tìm theo BIB hoặc tên" maxlength="100"></label>
+                <select id="sv-status" aria-label="Trạng thái khảo sát">
+                  <option value="all">Tất cả VĐV</option>
+                  <option value="done">Đã gửi khảo sát</option>
+                  <option value="none">Chưa gửi</option>
+                </select>
+                <select id="sv-distance" aria-label="Cự ly"><option value="">Mọi cự ly</option></select>
+                <button class="btn primary">Lọc</button>
+              </form>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead><tr><th>Số BIB</th><th>Họ tên</th><th>Cự ly</th><th>Khảo sát</th><th>Gửi lúc</th><th>Chứng nhận</th><th></th></tr></thead>
+                  <tbody id="sv-body"></tbody>
+                </table>
+              </div>
+              <div class="pager">
+                <span id="sv-total" class="muted"></span>
+                <button type="button" id="sv-prev" class="btn ghost sm">Trước</button>
+                <span id="sv-page"></span>
+                <button type="button" id="sv-next" class="btn ghost sm">Sau</button>
+              </div>
+            </div>
+            <div id="sv-editor" class="sv-pane sv-editor" hidden>
+              <p class="result-box sv-readonly" id="sv-e-readonly" hidden>Bạn chỉ có quyền xem bộ câu hỏi. Sửa cần quyền “Khảo sát: bật/tắt, soạn bộ câu hỏi”.</p>
+              <label class="field"><span>Tiêu đề</span><input id="sv-e-title" maxlength="200" autocomplete="off"></label>
+              <label class="field"><span>Lời mở đầu</span><textarea id="sv-e-intro" rows="4" maxlength="3000"></textarea></label>
+              <div id="sv-e-list" class="sv-e-list"></div>
+              <div class="row">
+                <span class="muted small">Thêm câu hỏi:</span>
+                <button type="button" class="btn ghost sm" data-add="grid">Lưới chấm điểm</button>
+                <button type="button" class="btn ghost sm" data-add="single">Chọn một</button>
+                <button type="button" class="btn ghost sm" data-add="multi">Chọn nhiều</button>
+                <button type="button" class="btn ghost sm" data-add="text">Tự luận</button>
+              </div>
+              <label class="field"><span>Lời cảm ơn (VĐV thấy sau khi gửi)</span><textarea id="sv-e-thanks" rows="4" maxlength="3000"></textarea></label>
+              <p class="result-box" id="sv-e-warn" hidden></p>
+              <div class="row">
+                <button type="button" id="sv-e-save" class="btn primary">Lưu bộ câu hỏi</button>
+                <button type="button" id="sv-e-default" class="btn ghost">Dùng mẫu HCMIU Run 2026</button>
+                <span id="sv-e-dirty" class="tag warn" hidden>Chưa lưu</span>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section data-page="landing" hidden>
@@ -1085,6 +1137,17 @@
       </div>
       <div class="dialog-foot"><button type="button" id="rl-delete" class="btn danger" hidden>Xoá vai trò</button><span class="grow"></span><button type="button" class="btn ghost" data-close>Huỷ</button><button class="btn primary" value="save">Lưu</button></div>
     </form>
+  </dialog>
+
+  <dialog id="sv-dialog" class="dialog">
+    <div class="dialog-head"><h3 id="sv-d-title">Câu trả lời khảo sát</h3><button type="button" class="icon-btn" data-close aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body"><p class="muted small" id="sv-d-sub"></p><div id="sv-d-list" class="sv-sheet"></div></div>
+    <div class="dialog-foot">
+      <button type="button" id="sv-d-reset" class="btn danger">Cho làm lại</button><span class="grow"></span>
+      <button type="button" id="sv-d-prev" class="btn ghost" title="Người trước trong trang danh sách này">‹ Trước</button>
+      <button type="button" id="sv-d-next" class="btn ghost" title="Người sau trong trang danh sách này">Sau ›</button>
+      <button type="button" class="btn ghost" data-close>Đóng</button>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

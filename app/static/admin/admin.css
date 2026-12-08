@@ -626,9 +626,24 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
 .rd-emg-info { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(200, 40, 40, .35); background: rgba(200, 40, 40, .06); display: grid; gap: 4px; }
 .rd-emg-info a { font-size: 17px; font-weight: 700; color: #9b1c1c; }
 
-/* ---------- E-certificate: khảo sát trước khi nhận chứng nhận (app/surveys.py) ---------- */
-.sv-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
-.sv-top .seg { width: 260px; }
+/* ---------- Mục Khảo sát: khảo sát VĐV trước khi nhận chứng nhận (app/surveys.py) ---------- */
+.sv-tabs { width: min(100%, 420px); }
+.sv-pane { display: grid; gap: 16px; }
+.sv-switch { margin-bottom: 2px; }
+.sv-note { display: flex; gap: 12px; align-items: center; padding: 14px 18px; border-color: var(--warn-line); background: var(--warn-bg); }
+.sv-note .ico { flex: none; color: var(--warn); }
+.sv-note p { margin: 0; font-size: 13.5px; color: var(--ink); }
+.sv-readonly { background: var(--surface-2); border-color: var(--line); color: var(--text-2); }
+.sv-sheet { display: grid; gap: 12px; }
+.sv-sheet-q { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface-2); }
+.sv-sheet-q h4 { margin: 0; font-size: 14px; color: var(--ink); line-height: 1.45; }
+.sv-sheet-grid { display: grid; gap: 4px; }
+.sv-sheet-row { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; padding: 4px 0; border-bottom: 1px dashed var(--line-2); font-size: 13.5px; color: var(--text-2); }
+.sv-sheet-row:last-child { border-bottom: 0; }
+.sv-sheet-row.old { opacity: .6; }
+.sv-sheet-row b { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sv-sheet-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.sv-sheet-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; color: var(--ink); }
 .sv-results { display: grid; gap: 22px; }
 .sv-res { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line-2); }
 .sv-res:first-child { padding-top: 4px; border-top: 0; }

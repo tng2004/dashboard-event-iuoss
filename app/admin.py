@@ -1133,6 +1133,7 @@ def _mail_state(event: Event, admin: AdminUser) -> dict:
     return {"template": certmail.load_template(event.id),
             "fields": [{"key": k, "label": v} for k, v in certmail.FIELDS.items()],
             "counts": certmail.counts(event.id),
+            "survey_required": surveys.required(event.id),
             "smtp": {"ready": bool(conf["host"] and conf["from"]), "host": conf["host"], "from": conf["from"],
                      "from_name": conf["from_name"], "can_edit": admin_is_system(admin),
                      "no_reply_default": certmail.no_reply_address(conf, {})},
@@ -1401,18 +1402,25 @@ class SurveySettings(BaseModel):
     required: bool
 
 
-def _survey_state(event: Event) -> dict:
+SurveyFilter = Literal["all", "done", "none"]
+# Mục Khảo sát (app/surveys.py): xem cần survey.view, thay đổi cần survey.manage
+SURVEY_VIEW = [Depends(need("survey.view", "survey.manage"))]
+SURVEY_MANAGE = [Depends(need("survey.manage"))]
+
+
+def _survey_state(event: Event, distance: str = "") -> dict:
     conf, saved = surveys.load_config(event.id)
     return {"required": surveys.required(event.id), "config": conf, "saved": saved, "default": surveys.DEFAULT,
-            "other": surveys.OTHER, "results": surveys.results(event.id)}
+            "other": surveys.OTHER, "results": surveys.results(event.id, distance[:50]),
+            "distances": surveys.by_distance(event.id)}
 
 
-@router.get("/events/{slug}/survey", dependencies=[Depends(need("certs"))])
-def survey_state(event: Event = Depends(admin_event)):
-    return _survey_state(event)
+@router.get("/events/{slug}/survey", dependencies=SURVEY_VIEW)
+def survey_state(event: Event = Depends(admin_event), distance: str = ""):
+    return _survey_state(event, distance)
 
 
-@router.put("/events/{slug}/survey", dependencies=[Depends(need("certs"))])
+@router.put("/events/{slug}/survey", dependencies=SURVEY_MANAGE)
 def survey_save(body: SurveyConfigBody, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
     try:
         conf = surveys.save_config(event.id, body.config, admin.username)
@@ -1422,7 +1430,7 @@ def survey_save(body: SurveyConfigBody, event: Event = Depends(admin_event), adm
     return _survey_state(event)
 
 
-@router.put("/events/{slug}/survey/settings", dependencies=[Depends(need("certs"))])
+@router.put("/events/{slug}/survey/settings", dependencies=SURVEY_MANAGE)
 def survey_settings(body: SurveySettings, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
     surveys.set_required(event.id, body.required)
     log_action(admin.username, "Bật khảo sát trước khi nhận chứng nhận" if body.required
@@ -1430,12 +1438,46 @@ def survey_settings(body: SurveySettings, event: Event = Depends(admin_event), a
     return _survey_state(event)
 
 
-@router.get("/events/{slug}/survey.csv", dependencies=[Depends(need("certs"))])
-def survey_export(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
-    data, count = surveys.export_csv(event.id)
-    log_action(admin.username, "Xuất kết quả khảo sát", f"{event.slug}: {count} dòng")
-    name = f"khao-sat-{event.slug}-{datetime.now():%Y%m%d-%H%M}.csv"
+@router.get("/events/{slug}/survey.csv", dependencies=SURVEY_VIEW)
+def survey_export(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin), distance: str = ""):
+    distance = distance[:50]
+    data, count = surveys.export_csv(event.id, distance)
+    log_action(admin.username, "Xuất kết quả khảo sát", f"{event.slug}{f' ({distance})' if distance else ''}: {count} dòng")
+    tail = f"-{re.sub(r'[^0-9A-Za-z]+', '', distance)}" if distance else ""
+    name = f"khao-sat-{event.slug}{tail}-{datetime.now():%Y%m%d-%H%M}.csv"
     return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/events/{slug}/survey/runners", dependencies=SURVEY_VIEW)
+def survey_runners(event: Event = Depends(admin_event), status: SurveyFilter = "all", q: str = "", distance: str = "",
+                   page: int = 1):
+    """Từng VĐV: đã / chưa gửi khảo sát, lúc gửi, chứng nhận đang mở hay bị khoá vì chưa khảo sát."""
+    return {**surveys.runner_list(event.id, status, q, distance[:50], page), "required": surveys.required(event.id)}
+
+
+@router.get("/events/{slug}/survey/runners/{bib}", dependencies=SURVEY_VIEW)
+def survey_answers(bib: str, event: Event = Depends(admin_event)):
+    """Phiếu trả lời của một VĐV."""
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+        info = {"bib": runner.bib, "full_name": runner.full_name, "distance": runner.distance or ""}
+        runner_id = runner.id
+    sheet = surveys.answer_sheet(event.id, runner_id)
+    if sheet is None:
+        raise HTTPException(404, f"BIB {info['bib']} chưa gửi khảo sát.")
+    return {**info, **sheet}
+
+
+@router.delete("/events/{slug}/survey/runners/{bib}", dependencies=SURVEY_MANAGE)
+def survey_reset(bib: str, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Cho VĐV làm lại khảo sát: xoá câu trả lời; đang bắt buộc khảo sát thì chứng nhận khoá lại đến khi gửi lại."""
+    with database.SessionLocal() as db:
+        runner = _find_runner(db, event, bib)
+        runner_id, label = runner.id, f"BIB {runner.bib} - {runner.full_name}"
+    if not surveys.reset(event.id, runner_id):
+        raise HTTPException(409, f"{label} chưa gửi khảo sát (hoặc vừa được cho làm lại).")
+    log_action(admin.username, "Cho VĐV làm lại khảo sát", f"{event.slug}: {label}")
+    return {"ok": True, "required": surveys.required(event.id)}
 
 
 CertRunnerFilter = Literal["all", "no_cert", "cert", "unsent", "sent", "no_email"]

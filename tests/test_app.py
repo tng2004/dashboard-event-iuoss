@@ -2005,6 +2005,118 @@ def test_certificate_survey(client):
         {"9001": "", "9002": ""}
 
 
+def test_survey_section(client):
+    """Mục Khảo sát riêng trên dashboard: quyền survey.view / survey.manage (cấp sẵn một lần cho vai trò có "certs"),
+    lọc theo cự ly, danh sách từng VĐV, phiếu trả lời từng người (VĐV cũng xem lại được), cho VĐV làm lại."""
+    from sqlalchemy import select
+
+    from app import permissions
+    from app.db import AdminRole, AdminUser, AdminUserRole, AppSetting
+
+    add_event("svsec", TMP, kind="run")
+    import_runners("svsec", ("Số BIB,Họ tên,SĐT,Cự ly,Email,CCCD\n"
+                             "7001,Đặng Quốc Anh,0901007001,6km,a@example.com,001203007001\n"
+                             "7002,Ngô Bảo Châu,0901007002,3km,c@example.com,001203007002\n"
+                             "7003,Phạm Thu Trang,0901007003,6km,t@example.com,001203007003\n").encode())
+    # vai trò cũ chỉ có "certs": lần khởi động đầu sau khi tách quyền thì được thêm quyền Khảo sát, chỉ một lần
+    with database.SessionLocal.begin() as db:
+        seeded = db.get(AppSetting, permissions.SURVEY_SEEDED)
+        if seeded:
+            db.delete(seeded)
+        db.add(AdminRole(name="Ảnh & chứng nhận", description="", permissions="certs"))
+        db.add(AdminRole(name="Chỉ xem khảo sát", description="", permissions="survey.view"))
+    permissions.ensure_defaults()
+    with database.SessionLocal.begin() as db:
+        roles = {r.name: r for r in db.scalars(select(AdminRole))}
+        assert roles["Ảnh & chứng nhận"].permissions == "certs,survey.view,survey.manage"
+        assert "survey.manage" in roles["Điều hành"].permissions
+        roles["Ảnh & chứng nhận"].permissions = "certs"   # admin bỏ quyền đi thì không tự cấp lại
+        for name, role in (("svxem", "Chỉ xem khảo sát"), ("svanh", "Ảnh & chứng nhận"), ("svboss2", None)):
+            account = AdminUser(username=name, full_name=name, password_hash=hash_code("mat-khau-sv"))
+            db.add(account)
+            db.flush()
+            if role:
+                db.add(AdminUserRole(admin_id=account.id, role_id=roles[role].id))
+    permissions.ensure_defaults()
+    with database.SessionLocal() as db:
+        assert db.scalar(select(AdminRole.permissions).where(AdminRole.name == "Ảnh & chứng nhận")) == "certs"
+
+    api, ev = "/api/admin", "/api/admin/events/svsec"
+
+    def admin(name):
+        return {"X-Admin-Session": client.post(f"{api}/login", json={"username": name, "password": "mat-khau-sv"})
+                .json()["session"]}
+    boss, viewer, photos = admin("svboss2"), admin("svxem"), admin("svanh")
+    assert client.get(f"{ev}/survey", headers=photos).status_code == 403
+    assert client.get(f"{ev}/survey", headers=viewer).status_code == 200
+    assert client.put(f"{ev}/survey/settings", headers=viewer, json={"required": True}).status_code == 403
+    assert client.put(f"{ev}/survey/settings", headers=boss, json={"required": True}).json()["required"] is True
+    assert client.get(f"{ev}/certificates/mail", headers=boss).json()["survey_required"] is True
+
+    def login(cccd):
+        return {"X-Runner-Session": client.post("/api/events/svsec/runner/login", json={"id_number": cccd}).json()["session"]}
+    anh, chau = login("001203007001"), login("001203007002")
+    form = client.get("/api/events/svsec/runner/survey", headers=anh).json()
+    assert form["mine"] is None
+    q1, q2, q3, q4, q5 = form["questions"]
+
+    def answers(score, choice):
+        return {q1["id"]: {"rows": {row: score for row in q1["rows"]}}, q2["id"]: {"choice": choice},
+                q3["id"]: {"choices": ["Khác"], "other": "Gặp bạn cũ"}, q4["id"]: {"choice": "Chắc chắn có"},
+                q5["id"]: {"text": "Rất vui"}}
+    for who, score, choice in ((anh, 5, "Rất hài lòng"), (chau, 3, "Bình thường")):
+        assert client.post("/api/events/svsec/runner/survey", headers=who,
+                           json={"answers": answers(score, choice)}).status_code == 200
+
+    # VĐV xem lại câu trả lời của mình
+    mine = client.get("/api/events/svsec/runner/survey", headers=anh).json()["mine"]
+    assert mine["questions"][0]["rows"][0] == {"text": q1["rows"][0], "score": 5}
+    assert mine["questions"][2]["choices"] == [{"text": "Khác"}] and mine["questions"][2]["other"] == "Gặp bạn cũ"
+    assert mine["questions"][4]["answer"] == "Rất vui" and mine["removed"] == 0
+
+    # thống kê theo cự ly, lọc kết quả và CSV theo cự ly
+    state = client.get(f"{ev}/survey", headers=viewer).json()
+    assert state["distances"] == [{"distance": "3km", "total": 1, "done": 1}, {"distance": "6km", "total": 2, "done": 1}]
+    six = client.get(f"{ev}/survey?distance=6km", headers=viewer).json()["results"]
+    assert (six["done"], six["total"], six["distance"]) == (1, 2, "6km")
+    assert six["questions"][0]["rows"][0]["avg"] == 5.0
+    csv_text = client.get(f"{ev}/survey.csv?distance=3km", headers=viewer).content.decode("utf-8-sig")
+    assert "7002" in csv_text and "7001" not in csv_text
+
+    # danh sách từng VĐV: lọc trạng thái, tìm tên không dấu, lọc cự ly; chứng nhận mở / khoá / chưa có
+    def listed(**params):
+        return client.get(f"{ev}/survey/runners", headers=viewer, params=params).json()
+    data = listed()
+    assert data["total"] == 3 and data["required"] is True
+    assert [r["bib"] for r in data["results"]][-1] == "7003" and data["results"][-1]["submitted_at"] is None
+    assert [r["bib"] for r in listed(status="none")["results"]] == ["7003"]
+    assert {r["bib"] for r in listed(status="done")["results"]} == {"7001", "7002"}
+    assert [r["bib"] for r in listed(q="ngo bao")["results"]] == ["7002"]
+    assert [r["bib"] for r in listed(q="7003")["results"]] == ["7003"]
+    assert {r["bib"] for r in listed(distance="6km")["results"]} == {"7001", "7003"}
+    assert {r["certificate"] for r in data["results"]} == {"none"}
+
+    # phiếu trả lời từng người trên dashboard
+    sheet = client.get(f"{ev}/survey/runners/7002", headers=viewer).json()
+    assert sheet["full_name"] == "Ngô Bảo Châu" and sheet["questions"][1]["choices"] == [{"text": "Bình thường"}]
+    assert client.get(f"{ev}/survey/runners/7003", headers=viewer).status_code == 404
+    assert client.get(f"{ev}/survey/runners/9999", headers=viewer).status_code == 404
+
+    # cho làm lại: cần survey.manage, ghi nhật ký, VĐV gửi lại được
+    assert client.delete(f"{ev}/survey/runners/7002", headers=viewer).status_code == 403
+    assert client.delete(f"{ev}/survey/runners/7002", headers=boss).json()["ok"] is True
+    assert client.delete(f"{ev}/survey/runners/7002", headers=boss).status_code == 409
+    me = client.get("/api/events/svsec/runner/me", headers=chau).json()
+    assert me["survey"]["done"] is False
+    with database.SessionLocal() as db:
+        from app.db import AdminLog
+        assert db.scalar(select(AdminLog.detail).where(AdminLog.action == "Cho VĐV làm lại khảo sát")) == \
+            "svsec: BIB 7002 - Ngô Bảo Châu"
+    assert client.post("/api/events/svsec/runner/survey", headers=chau,
+                       json={"answers": answers(4, "Hài lòng")}).status_code == 200
+    assert client.get(f"{ev}/survey/runners/7002", headers=viewer).json()["questions"][1]["choices"] == [{"text": "Hài lòng"}]
+
+
 def test_ipv6_loopback_forwarder():
     """[::1]:cổng chuyển nguyên vẹn sang 127.0.0.1:cổng (Cloudflare Tunnel đặt "localhost" trên Windows)."""
     import asyncio

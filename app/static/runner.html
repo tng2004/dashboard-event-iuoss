@@ -6,8 +6,8 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=18">
-  <script src="/static/runner.js?v=20261208b" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=19">
+  <script src="/static/runner.js?v=20261208c" defer></script>
 </head>
 <body class="runner-page">
   <div class="arrive" id="arrive" aria-hidden="true" hidden><i></i><i></i></div>
@@ -62,6 +62,7 @@
       <nav class="quick" id="quick" aria-label="Chức năng">
         <a href="#pass-card" id="nav-pass"><span>01</span>Thẻ VĐV</a>
         <a href="#terms-card" id="nav-terms" hidden><span>02</span>Miễn trừ trách nhiệm</a>
+        <a href="#survey-card" id="nav-survey" hidden><span>03</span>Khảo sát</a>
         <a href="#photo-card" id="nav-photo"><span>03</span>Gửi ảnh nhận chứng nhận</a>
         <a href="#find-card" id="nav-find"><span>04</span>Tìm ảnh của bạn</a>
       </nav>
@@ -200,6 +201,7 @@
         <div id="sv-done" hidden>
           <p class="done-mark">Bạn đã gửi khảo sát <span id="sv-at"></span></p>
           <div class="sv-text sv-thanks" id="sv-thanks"></div>
+          <details class="sv-mine" id="sv-mine" hidden><summary>Xem lại câu trả lời của bạn</summary><div id="sv-mine-list" class="sv-mine-list"></div></details>
         </div>
       </div>
 

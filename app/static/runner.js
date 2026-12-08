@@ -486,14 +486,12 @@ function resetSurvey() {
 async function renderSurvey(runner) {
   const s = runner.survey || { required: false };
   const on = s.required && !(runner.features && runner.features.certificate === false);
-  $("survey-card").hidden = !on;
+  $("survey-card").hidden = $("nav-survey").hidden = !on;   // mục Khảo sát riêng trên thanh chức năng
   if (!on) return;
   const p = runner.proof || {};
   const proofWait = p.required && p.status !== "approved" && !p.medal;   // còn chờ minh chứng thì mục đó dẫn trước
-  if (!s.done && !proofWait) {
-    $("nav-photo").lastChild.textContent = "Khảo sát";
-    $("nav-photo").href = "#survey-card";
-    if (!runner.certificate) $("cert-none").textContent = "Chứng nhận sẽ được mở ngay sau khi bạn gửi khảo sát ở trên.";
+  if (!s.done && !proofWait && !runner.certificate) {
+    $("cert-none").textContent = "Chứng nhận sẽ được mở ngay sau khi bạn gửi khảo sát ở mục Khảo sát.";
   }
   $("sv-note").textContent = proofWait
     ? "Câu có dấu * là bắt buộc. Chứng nhận được mở khi bạn đã gửi khảo sát và minh chứng hoàn thành được duyệt."
@@ -501,15 +499,45 @@ async function renderSurvey(runner) {
   $("sv-todo").hidden = s.done;
   $("sv-done").hidden = !s.done;
   surveyKey = `survey-${runner.bib}`;
-  if (!survey) survey = await (await api(`${base}/survey`)).json();
+  // đã gửi: lấy lại một lần để có câu trả lời của mình (mine) xem lại
+  if (!survey || (s.done && !survey.mine)) survey = await (await api(`${base}/survey`)).json();
   $("sv-title").textContent = survey.title;
+  $("sv-mine").hidden = !(s.done && survey.mine);
   if (s.done) {
     $("sv-at").textContent = s.submitted_at ? `lúc ${when(s.submitted_at)}.` : "";
     paragraphs("sv-thanks", survey.thanks);
+    if (survey.mine) renderMine(survey.mine);
     return;
   }
   paragraphs("sv-intro", survey.intro);
   if (!svBoxes.size) buildSurvey();
+}
+
+/* Câu trả lời VĐV đã gửi (chỉ xem). */
+function renderMine(mine) {
+  $("sv-mine-list").replaceChildren(...mine.questions.map((q) => {
+    const item = document.createElement("div");
+    item.className = "sv-mine-q";
+    const title = document.createElement("p");
+    title.className = "sv-mine-title";
+    title.textContent = `Câu ${q.n}. ${q.text}`;
+    item.append(title);
+    const line = (text, cls = "sv-mine-a") => {
+      const el = document.createElement("p");
+      el.className = cls;
+      el.textContent = text;
+      item.append(el);
+    };
+    if (q.empty) line("Không trả lời", "sv-mine-a muted");
+    else if (q.type === "grid") {
+      for (const r of q.rows) line(`${r.text}: ${r.score ? `${r.score}/${q.points}` : "—"}`);
+    } else if (q.type === "text") line(q.answer);
+    else {
+      line(q.choices.map((c) => c.text).join(", "));
+      if (q.other) line(`${survey.other}: ${q.other}`);
+    }
+    return item;
+  }));
 }
 
 function buildSurvey() {

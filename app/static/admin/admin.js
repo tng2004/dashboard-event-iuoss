@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   overview: ["Vận hành", "Tổng quan"], pickup: ["Vận hành", "Phát áo"], medals: ["Vận hành", "Huy chương"],
   runners: ["Dữ liệu", "Vận động viên"], import: ["Dữ liệu", "Nhập dữ liệu"], photos: ["Dữ liệu", "Ảnh"],
-  certs: ["Dữ liệu", "E-certificate"],
+  certs: ["Dữ liệu", "E-certificate"], survey: ["Dữ liệu", "Khảo sát"],
   events: ["Hệ thống", "Sự kiện"], landing: ["Hệ thống", "Landing & chức năng"],
   terms: ["Hệ thống", "Quầy phát áo"], waiver: ["Hệ thống", "Miễn trừ trách nhiệm"], smtp: ["Hệ thống", "Email (SMTP)"],
   admins: ["Người dùng", "Người dùng"], roles: ["Người dùng", "Phân quyền"], logs: ["Người dùng", "Nhật ký thao tác"],
@@ -13,6 +13,7 @@ const VIEWS = {
 /* Quyền cần để mở từng trang (có một trong các quyền là đủ); không có trong danh sách thì ai cũng mở được. */
 const VIEW_PERMS = {
   pickup: ["pickup"], medals: ["pickup", "runners.view"], runners: ["runners.view"], import: ["runners.import"], photos: ["certs"], certs: ["certs"],
+  survey: ["survey.view", "survey.manage"],
   events: ["events"], landing: ["landing"], terms: ["terms"], admins: ["admins"], roles: ["admins"], logs: ["logs"],
 };
 const can = (...perms) => Boolean(me && perms.some((p) => me.permissions.includes(p)));
@@ -194,6 +195,7 @@ function applyPermissions() {
   for (const b of document.querySelectorAll("[data-add-runner]")) b.hidden = !can("runners.import");
   for (const b of document.querySelectorAll('[data-goto="pickup"]')) b.hidden = !can("pickup");
   for (const b of document.querySelectorAll('[data-goto="events"]')) b.hidden = !can("events");
+  for (const b of document.querySelectorAll('[data-goto="survey"]')) b.hidden = !canView("survey");
 }
 
 /* ---------- Khung ---------- */
@@ -1663,8 +1665,9 @@ function showCertMail(s) {
   $("cm-c-noemail").textContent = n(c.no_email);
   $("cm-c-sub").textContent = `${n(c.with_cert)} VĐV có chứng nhận, ${n(c.with_email)} người có email hợp lệ.` +
     (c.locked ? ` ${n(c.locked)} VĐV chưa được nhận (${[pf.required ? "chờ duyệt minh chứng" : "",
-      sv.data && sv.data.required ? "chưa gửi khảo sát" : ""].filter(Boolean).join(" / ") || "chưa đủ điều kiện"}) nên chưa gửi.` : "") +
+      s.survey_required ? "chưa gửi khảo sát" : ""].filter(Boolean).join(" / ") || "chưa đủ điều kiện"}) nên chưa gửi.` : "") +
     (c.old ? " “Bản cũ”: chứng nhận đã được tạo lại sau khi gửi." : "");
+  $("cert-sv-note").hidden = !s.survey_required;   // khảo sát bắt buộc: nhắc lý do khoá, dẫn sang mục Khảo sát
   updateMailButton();
   showMailJob(s.job, s.busy);
   certSteps(null);
@@ -2262,11 +2265,15 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") stepProofViewer(1);
 });
 
-/* ---------- E-certificate: khảo sát trước khi nhận chứng nhận (app/surveys.py) ----------
+/* ---------- Mục Khảo sát: khảo sát VĐV trước khi nhận chứng nhận (app/surveys.py) ----------
    Bật "Bắt buộc": VĐV làm khảo sát ở Không gian Runner, gửi xong mới xem / tải / được gửi email chứng nhận.
-   Tab Kết quả: thống kê từng câu (lưới điểm: phân bố 1..N + điểm trung bình, có bảng số; chọn một / nhiều: tỉ lệ người
-   chọn; tự luận và ý kiến "Khác": danh sách). Tab Bộ câu hỏi: soạn riêng cho sự kiện, lựa chọn / tiêu chí mỗi dòng một mục. */
-const sv = { tab: "results", data: null, draft: null, dirty: false };
+   Tab Kết quả: thống kê từng câu, lọc theo cự ly (lưới điểm: phân bố 1..N + điểm trung bình, có bảng số; chọn một / nhiều:
+   tỉ lệ người chọn; tự luận và ý kiến "Khác": danh sách). Tab Từng VĐV: đã / chưa gửi, xem phiếu trả lời, cho làm lại.
+   Tab Bộ câu hỏi: soạn riêng cho sự kiện, lựa chọn / tiêu chí mỗi dòng một mục. Quyền: survey.view xem, survey.manage
+   bật/tắt, soạn câu hỏi, cho làm lại (máy chủ kiểm tra lại). */
+const sv = { slug: "", tab: "results", data: null, draft: null, dirty: false, distance: "", open: null,
+  list: { page: 1, pages: 1, q: "", status: "all", distance: "", items: [], loaded: false } };
+const svCanManage = () => can("survey.manage");
 const SV_TYPE = { grid: "Lưới chấm điểm", single: "Chọn một", multi: "Chọn nhiều", text: "Tự luận" };
 /* Phân bố điểm: hai đầu đỏ (thấp) / xanh (cao), giữa xám. Thang 5 (mặc định) là #a61e22 #e8605f #d9d9d9 #519ced #1757ac:
    các màu kề nhau phân biệt được cả khi mù màu đỏ-lục; xám và xanh nhạt tương phản thấp với nền trắng nên luôn có
@@ -2292,39 +2299,161 @@ function svSwatch(color) {
 
 async function loadSurvey() {
   if (!slug) return;
-  const data = await api(evPath("/survey"));
-  if (view !== "certs") return;
+  if (sv.slug !== slug) {   // đổi sự kiện: bỏ bộ lọc và bản soạn dở của sự kiện trước
+    Object.assign(sv, { slug, dirty: false, distance: "", open: null });
+    Object.assign(sv.list, { page: 1, q: "", status: "all", distance: "", items: [], loaded: false });
+    $("sv-q").value = "";
+    $("sv-status").value = "all";
+  }
+  const query = sv.distance ? `?distance=${enc(sv.distance)}` : "";
+  const [data] = await Promise.all([api(evPath(`/survey${query}`)), sv.tab === "people" ? loadSurveyPeople() : null]);
+  if (view !== "survey") return;
   showSurvey(data);
+}
+
+function svDistanceOptions(id, value, list) {
+  $(id).replaceChildren(el("option", { value: "", text: "Mọi cự ly" }),
+    ...list.filter((d) => d.distance).map((d) => el("option", { value: d.distance, text: d.distance })));
+  $(id).value = list.some((d) => d.distance === value) ? value : "";
 }
 
 function showSurvey(data) {
   sv.data = data;
   const r = data.results;
-  $("sv-card").hidden = false;
+  const total = data.distances.reduce((a, d) => a + d.total, 0);
+  const done = data.distances.reduce((a, d) => a + d.done, 0);
+  const manage = svCanManage();
+  $("sv-s-done").textContent = n(done);
+  setBar("sv-s-bar", done, total);
+  $("sv-s-done-sub").textContent = `${pct(done, total)}% trên ${n(total)} VĐV`;
+  $("sv-s-none").textContent = n(total - done);
+  $("sv-s-none-sub").textContent = data.required ? "chứng nhận đang khoá đến khi gửi" : "khảo sát đang tắt, không bị khoá";
+  $("sv-s-state").textContent = data.required ? "Đang bật" : "Đang tắt";
+  $("sv-s-state-sub").textContent = `${n(data.config.questions.length)} câu hỏi · ` +
+    (data.saved ? `soạn riêng${data.config.updated_at ? `, sửa ${when(data.config.updated_at)}` : ""}` : "bộ mẫu HCMIU Run 2026");
   $("sv-required").checked = data.required;
-  $("sv-help").textContent = data.required
-    ? `Đang bật: ${n(r.done)}/${n(r.total)} VĐV đã gửi khảo sát (${pct(r.done, r.total)}%). VĐV chưa gửi không xem / tải được ` +
-      "chứng nhận và không được gửi email chứng nhận; gửi xong là mở ngay ở Không gian Runner."
-    : `Đang tắt: VĐV nhận chứng nhận không cần khảo sát.${r.done ? ` Đã có ${n(r.done)} VĐV gửi khảo sát.` : ""} ` +
-      "Bật lên thì Không gian Runner hiện khảo sát ngay trên mục chứng nhận." + (data.saved ? "" : " Chưa soạn riêng: đang dùng bộ câu hỏi mẫu HCMIU Run 2026.");
-  if (!sv.dirty) fillSurveyEditor(data.config);
-  showSurveyTab();
-  $("sv-csv").hidden = !r.done;
+  $("sv-required").disabled = !manage;
+  $("sv-required").closest("label").title = manage ? "" : "Cần quyền “Khảo sát: bật/tắt, soạn bộ câu hỏi”";
+  $("sv-help").textContent = (data.required
+    ? "VĐV chưa gửi khảo sát không xem / tải được chứng nhận (kể cả bản đã tạo, kể cả VĐV đã nhận huy chương) và không " +
+      "được gửi email chứng nhận; gửi xong là mở ngay ở Không gian Runner."
+    : "VĐV nhận chứng nhận không cần khảo sát. Bật lên thì Không gian Runner hiện mục Khảo sát và khoá chứng nhận đến khi gửi.") +
+    (data.saved ? "" : " Chưa soạn riêng: đang dùng bộ câu hỏi mẫu HCMIU Run 2026.");
+  $("sv-dist").replaceChildren(...(data.distances.length ? data.distances.map((d) => {
+    const bar = el("div", { class: "bar" }, el("i"));
+    bar.firstChild.style.width = pct(d.done, d.total) + "%";
+    return el("tr", {}, el("td", { class: "strong", text: d.distance || "Không ghi cự ly" }), el("td", { class: "num", text: n(d.total) }),
+      el("td", { class: "num", text: n(d.done) }), el("td", { class: "num", text: `${pct(d.done, d.total)}%` }), el("td", {}, bar));
+  }) : [svEmpty(5, "Sự kiện chưa có VĐV.")]));
+  svDistanceOptions("sv-r-distance", sv.distance, data.distances);
+  svDistanceOptions("sv-distance", sv.list.distance, data.distances);
+  $("sv-r-sub").textContent = `${r.distance ? `Cự ly ${r.distance}: ` : ""}${n(r.done)}/${n(r.total)} VĐV đã gửi (${pct(r.done, r.total)}%)`;
+  $("sv-csv").disabled = !r.done;
   $("sv-results").replaceChildren(...(r.done
     ? r.questions.map((q, i) => el("section", { class: "sv-res" },
       el("div", { class: "sv-res-head" }, el("b", { text: `Câu ${i + 1}. ${q.text}` }),
         el("span", { class: "muted small", text: `${SV_TYPE[q.type]} · ${n(q.n)} người trả lời` })),
       q.type === "grid" ? svGridResult(q) : q.type === "text" ? svAnswers("", q.answers, q.answers_total, true) : svChoiceResult(q)))
-    : [el("p", { class: "muted small", text: "Chưa có VĐV nào gửi khảo sát." })]));
-  $("sv-e-warn").hidden = !r.done;
-  $("sv-e-warn").textContent = `Đã có ${n(r.done)} VĐV gửi khảo sát. Sửa bộ câu hỏi không bắt họ làm lại; câu trả lời cũ giữ nguyên ` +
+    : [el("p", { class: "muted small", text: r.distance ? `Chưa có VĐV cự ly ${r.distance} gửi khảo sát.` : "Chưa có VĐV nào gửi khảo sát." })]));
+  if (!sv.dirty) fillSurveyEditor(data.config);
+  $("sv-e-warn").hidden = !done || !manage;
+  $("sv-e-warn").textContent = `Đã có ${n(done)} VĐV gửi khảo sát. Sửa bộ câu hỏi không bắt họ làm lại; câu trả lời cũ giữ nguyên ` +
     "chữ đã chọn, lựa chọn / tiêu chí bị đổi chữ hoặc xoá được thống kê riêng là “lựa chọn cũ”.";
+  showSurveyTab();
 }
 
 function showSurveyTab() {
   setSeg("sv-tabs", sv.tab);
-  $("sv-results").hidden = sv.tab !== "results";
+  $("sv-pane-results").hidden = sv.tab !== "results";
+  $("sv-pane-people").hidden = sv.tab !== "people";
   $("sv-editor").hidden = sv.tab !== "edit";
+}
+
+const svEmpty = (cols, text) => el("tr", {}, el("td", { class: "empty-row", colspan: cols, text }));
+const SV_CERT = { none: ["Chưa có", "off"], locked: ["Đang khoá", "warn"], open: ["Đã mở", "ok"] };
+
+/* ---------- Từng VĐV ---------- */
+async function loadSurveyPeople() {
+  const L = sv.list;
+  const params = new URLSearchParams({ status: L.status, page: L.page });
+  if (L.q) params.set("q", L.q);
+  if (L.distance) params.set("distance", L.distance);
+  const data = await api(evPath(`/survey/runners?${params}`));
+  if (view !== "survey") return;
+  Object.assign(L, { page: data.page, pages: data.pages, items: data.results, loaded: true });
+  const manage = svCanManage();
+  $("sv-body").replaceChildren(...(data.results.length ? data.results.map((r) => {
+    const [ct, ck] = SV_CERT[r.certificate];
+    return el("tr", {},
+      el("td", { class: "bib", text: r.bib }),
+      el("td", {}, el("div", { class: "strong", text: r.full_name }), r.bib_name ? el("div", { class: "muted small", text: r.bib_name }) : null),
+      el("td", { text: r.distance || "—" }),
+      el("td", {}, r.submitted_at ? tag("Đã gửi", "ok") : tag("Chưa gửi", "off")),
+      el("td", { class: "muted", text: when(r.submitted_at) || "—" }),
+      el("td", {}, tag(ct, ck)),
+      el("td", { class: "actions" },
+        r.submitted_at ? el("button", { type: "button", class: "btn ghost sm", text: "Xem câu trả lời",
+          onclick: (e) => busy(e.currentTarget, () => openSurveySheet(r.bib)) }) : null,
+        r.submitted_at && manage ? el("button", { type: "button", class: "btn ghost sm", text: "Cho làm lại",
+          onclick: (e) => busy(e.currentTarget, () => svReset(r)) }) : null));
+  }) : [svEmpty(7, L.status === "done" ? "Chưa có VĐV phù hợp đã gửi khảo sát." : "Không có VĐV phù hợp.")]));
+  $("sv-total").textContent = `${n(data.total)} VĐV`;
+  $("sv-page").textContent = `${data.page} / ${data.pages}`;
+  $("sv-prev").disabled = data.page <= 1;
+  $("sv-next").disabled = data.page >= data.pages;
+}
+
+/* Phiếu trả lời của một VĐV (hộp thoại); ‹ › lật qua người đã gửi trong trang danh sách đang xem. */
+async function openSurveySheet(bib) {
+  const data = await api(evPath(`/survey/runners/${enc(bib)}`));
+  sv.open = data;
+  $("sv-d-title").textContent = `BIB ${data.bib} · ${data.full_name}`;
+  $("sv-d-sub").textContent = [data.distance, data.submitted_at ? `Gửi lúc ${when(data.submitted_at)}` : ""].filter(Boolean).join(" · ") +
+    (data.removed ? ` · ${n(data.removed)} câu trả lời thuộc câu hỏi đã xoá khỏi bộ câu hỏi (không hiện)` : "");
+  $("sv-d-list").replaceChildren(...data.questions.map(svSheetItem));
+  $("sv-d-reset").hidden = !svCanManage();
+  const done = sv.list.items.filter((r) => r.submitted_at);
+  const at = done.findIndex((r) => r.bib === data.bib);
+  $("sv-d-prev").disabled = at <= 0;
+  $("sv-d-next").disabled = at < 0 || at >= done.length - 1;
+  if (!$("sv-dialog").open) $("sv-dialog").showModal();
+}
+
+function svSheetItem(q) {
+  const body = [];
+  if (q.empty) body.push(el("p", { class: "muted small", text: "Không trả lời." }));
+  else if (q.type === "grid") {
+    const colors = svColors(q.points);
+    body.push(el("div", { class: "sv-sheet-grid" }, ...q.rows.map((r) => {
+      const label = r.score === 1 && q.low ? ` · ${q.low}` : r.score === q.points && q.high ? ` · ${q.high}` : "";
+      return el("div", { class: `sv-sheet-row${r.old ? " old" : ""}` },
+        el("span", { text: r.old ? `${r.text} (tiêu chí cũ)` : r.text }),
+        r.score ? el("b", {}, svSwatch(colors[r.score - 1]), `${r.score}/${q.points}${label}`) : el("span", { class: "muted", text: "—" }));
+    })));
+  } else if (q.type === "text") {
+    body.push(el("p", { class: "sv-sheet-text", text: q.answer }));
+  } else {
+    body.push(el("div", { class: "sv-sheet-tags" }, ...q.choices.map((c) => tag(c.old ? `${c.text} (lựa chọn cũ)` : c.text, c.old ? "off" : ""))));
+    if (q.other) body.push(el("p", { class: "sv-sheet-text" }, el("span", { class: "muted", text: `${sv.data ? sv.data.other : "Khác"}: ` }), q.other));
+  }
+  return el("section", { class: "sv-sheet-q" }, el("h4", { text: `Câu ${q.n}. ${q.text}` }), ...body);
+}
+
+function svStep(d) {
+  const done = sv.list.items.filter((r) => r.submitted_at);
+  const next = done[done.findIndex((r) => sv.open && r.bib === sv.open.bib) + d];
+  if (next) busy(null, () => openSurveySheet(next.bib));
+}
+
+/* Cho VĐV làm lại: hỏi 2 lần (nhắc lại BIB và tên), máy chủ xoá câu trả lời và ghi nhật ký. */
+async function svReset(r) {
+  const lock = sv.data && sv.data.required ? " và chứng nhận của VĐV bị khoá lại đến khi gửi khảo sát mới" : "";
+  if (!confirmTwice(r, "mở lại khảo sát", `Cho BIB ${r.bib} - ${r.full_name} làm lại khảo sát? Câu trả lời đã gửi sẽ bị xoá${lock}.`)) return;
+  await api(evPath(`/survey/runners/${enc(r.bib)}`), { method: "DELETE" });
+  toast(`Đã cho BIB ${r.bib} làm lại khảo sát.`);
+  if ($("sv-dialog").open) $("sv-dialog").close();
+  await loadSurvey();
+  if (sv.tab !== "people") await loadSurveyPeople();
 }
 
 /* Lưới chấm điểm: mỗi tiêu chí một thanh 100% chia theo số người chọn từng điểm, kèm điểm trung bình; có bảng số. */
@@ -2413,6 +2542,11 @@ function svChangeType(q, type) {
 
 function renderSurveyEditor() {
   $("sv-e-list").replaceChildren(...sv.draft.questions.map(svEditorItem));
+  // không có quyền sửa: vẫn xem được bộ câu hỏi, mọi ô bị khoá, không có nút thêm / lưu
+  const ro = !svCanManage();
+  $("sv-e-readonly").hidden = !ro;
+  for (const c of $("sv-editor").querySelectorAll("input, textarea, select, button")) if (ro) c.disabled = true;
+  for (const c of [$("sv-e-save").parentElement, document.querySelector("[data-add]").parentElement]) c.hidden = ro;
 }
 
 function svEditorItem(q, i) {
@@ -2474,7 +2608,20 @@ $("sv-tabs").addEventListener("click", (e) => {
   if (!b) return;
   sv.tab = b.dataset.v;
   showSurveyTab();
+  if (sv.tab === "people") busy(null, loadSurveyPeople);
 });
+$("sv-r-distance").onchange = () => { sv.distance = $("sv-r-distance").value; busy(null, loadSurvey); };
+$("sv-filter").onsubmit = (e) => {
+  e.preventDefault();
+  Object.assign(sv.list, { q: $("sv-q").value.trim(), status: $("sv-status").value, distance: $("sv-distance").value, page: 1 });
+  busy(e.submitter, loadSurveyPeople);
+};
+$("sv-status").onchange = $("sv-distance").onchange = () => $("sv-filter").requestSubmit();
+$("sv-prev").onclick = () => { sv.list.page -= 1; busy(null, loadSurveyPeople); };
+$("sv-next").onclick = () => { sv.list.page += 1; busy(null, loadSurveyPeople); };
+$("sv-d-prev").onclick = () => svStep(-1);
+$("sv-d-next").onclick = () => svStep(1);
+$("sv-d-reset").onclick = (e) => { if (sv.open) busy(e.currentTarget, () => svReset(sv.open)); };
 for (const id of ["sv-e-title", "sv-e-intro", "sv-e-thanks"]) $(id).addEventListener("input", () => setSurveyDirty(true));
 for (const b of document.querySelectorAll("[data-add]")) {
   b.onclick = () => {
@@ -2494,11 +2641,11 @@ $("sv-e-default").onclick = () => {
 };
 $("sv-e-save").onclick = (e) => busy(e.currentTarget, async () => {
   const conf = { ...sv.draft, title: $("sv-e-title").value, intro: $("sv-e-intro").value, thanks: $("sv-e-thanks").value };
-  const done = sv.data ? sv.data.results.done : 0;
+  const done = sv.data ? sv.data.distances.reduce((a, d) => a + d.done, 0) : 0;
   if (done && !confirmText(`Đã có ${n(done)} VĐV gửi khảo sát. Lưu bộ câu hỏi mới? Câu trả lời đã gửi vẫn được giữ.`)) return;
-  const data = await api(evPath("/survey"), { method: "PUT", json: { config: conf } });
+  await api(evPath("/survey"), { method: "PUT", json: { config: conf } });
   setSurveyDirty(false);
-  showSurvey(data);
+  await loadSurvey();
   toast("Đã lưu bộ câu hỏi khảo sát.");
 });
 $("sv-required").onchange = (e) => {
@@ -2510,16 +2657,17 @@ $("sv-required").onchange = (e) => {
   if (!confirmText(text)) { e.target.checked = !on; return; }
   busy(null, async () => {
     try {
-      showSurvey(await api(evPath("/survey/settings"), { method: "PUT", json: { required: on } }));
+      await api(evPath("/survey/settings"), { method: "PUT", json: { required: on } });
     } catch (error) {
       e.target.checked = !on;
       throw error;
     }
     toast(on ? "Đã bật: VĐV cần gửi khảo sát để nhận chứng nhận." : "Đã tắt khảo sát trước khi nhận chứng nhận.");
-    await Promise.all([loadCertMail(true).catch(() => {}), loadCertRunners().catch(() => {})]);
+    await loadSurvey();
   });
 };
-$("sv-csv").onclick = (e) => busy(e.currentTarget, () => download(evPath("/survey.csv"), "khao-sat.csv"));
+$("sv-csv").onclick = (e) => busy(e.currentTarget, () =>
+  download(evPath(`/survey.csv${sv.distance ? `?distance=${enc(sv.distance)}` : ""}`), "khao-sat.csv"));
 
 /* ---------- Sự kiện ---------- */
 let editing = null;
@@ -3161,7 +3309,7 @@ $("rl-delete").onclick = (e) => {
 const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
-  medals: loadMedals, runners: loadRunners, photos: loadPhotos, certs: async () => { cr.picked.clear(); await Promise.all([loadCerts(), loadProofs(), loadSurvey().catch(() => { $("sv-card").hidden = true; }), loadCertMail(), loadCertRunners()]); }, events: loadEventsPage, terms: () => Promise.all([loadTerms(), loadGeo()]),
+  medals: loadMedals, runners: loadRunners, photos: loadPhotos, survey: loadSurvey, certs: async () => { cr.picked.clear(); await Promise.all([loadCerts(), loadProofs(), loadCertMail(), loadCertRunners()]); }, events: loadEventsPage, terms: () => Promise.all([loadTerms(), loadGeo()]),
   admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); await loadSendStatus(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };

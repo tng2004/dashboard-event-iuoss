@@ -13,6 +13,8 @@ PERMISSIONS = {
     "runners.import": ("Nhập danh sách VĐV (CSV), thêm VĐV thủ công, xoá VĐV thêm nhầm", "Vận động viên"),
     "emergency": ("Xem người liên hệ khẩn cấp của VĐV (trang quầy, dashboard; mỗi lần xem ghi nhật ký)", "Vận động viên"),
     "certs": ("Ảnh giải chạy và E-certificate (mẫu, tạo chứng nhận)", "Dữ liệu"),
+    "survey.view": ("Khảo sát VĐV: xem kết quả, danh sách và câu trả lời từng người, xuất CSV", "Khảo sát"),
+    "survey.manage": ("Khảo sát VĐV: bật/tắt, soạn bộ câu hỏi, cho VĐV làm lại", "Khảo sát"),
     "cert.batches": ("Chứng nhận sự kiện / workshop: tạo đợt, mẫu, danh sách người nhận, tạo, tải ZIP, gửi email, "
                      "trang tra cứu", "Chứng nhận"),
     "yb.view": ("Vào dashboard Yearbook: xem sinh viên, ảnh, thống kê", "Yearbook"),
@@ -48,6 +50,9 @@ YEARBOOK_ROLES = [
 ]
 YEARBOOK_SEEDED = "roles.yearbook_seeded"
 YB_PERMS = [p for p in PERMISSIONS if p.startswith("yb.")]
+# Quyền Khảo sát tách khỏi "certs" (12/2026): cấp một lần cho vai trò đang có "certs" để không ai mất quyền đang dùng
+SURVEY_SEEDED = "roles.survey_seeded"
+SURVEY_PERMS = ["survey.view", "survey.manage"]
 
 
 def parse(text: str) -> list[str]:
@@ -72,6 +77,13 @@ def ensure_defaults() -> None:
                 if name not in roles:
                     db.add(AdminRole(name=name, description=text, permissions=",".join(perms), is_system=False))
             db.add(AppSetting(key=YEARBOOK_SEEDED, value="1"))
+        if not db.get(AppSetting, SURVEY_SEEDED):
+            db.flush()
+            for role in db.scalars(select(AdminRole).where(AdminRole.is_system.is_(False))):
+                perms = parse(role.permissions)
+                if "certs" in perms:
+                    role.permissions = ",".join(perms + [p for p in SURVEY_PERMS if p not in perms])
+            db.add(AppSetting(key=SURVEY_SEEDED, value="1"))
 
 
 def role_of(db, admin_id: int) -> AdminRole | None:

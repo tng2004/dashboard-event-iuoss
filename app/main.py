@@ -662,7 +662,8 @@ class SurveyRequest(BaseModel):
 
 @api.get("/events/{slug}/runner/survey")
 def runner_survey(current=Depends(get_runner)):
-    """Bộ câu hỏi khảo sát trước khi nhận chứng nhận (app/surveys.py) và VĐV đã gửi chưa."""
+    """Bộ câu hỏi khảo sát trước khi nhận chứng nhận (app/surveys.py) và VĐV đã gửi chưa; đã gửi thì kèm câu trả lời
+    của chính VĐV (`mine`) để xem lại."""
     event, runner = current
     require_feature(event, "certificate")
     state = surveys.for_runner(event.id, runner.id)
@@ -670,7 +671,8 @@ def runner_survey(current=Depends(get_runner)):
         raise HTTPException(404, "Khảo sát chưa mở.")
     conf = surveys.config(event.id)
     return {**state, "title": conf["title"], "intro": conf["intro"], "thanks": conf["thanks"],
-            "other": surveys.OTHER, "questions": conf["questions"]}
+            "other": surveys.OTHER, "questions": conf["questions"],
+            "mine": surveys.answer_sheet(event.id, runner.id) if state["done"] else None}
 
 
 @api.post("/events/{slug}/runner/survey")

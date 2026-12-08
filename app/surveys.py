@@ -1,13 +1,15 @@
 """Khảo sát VĐV làm trước khi nhận e-certificate (giải chạy): làm ngay trên Không gian Runner, kết quả xem trên dashboard.
 
-- Công tắc theo sự kiện: `event_options` khoá `survey.required` = "1" (dashboard > E-certificate > Khảo sát). Khi bật,
+- Công tắc theo sự kiện: `event_options` khoá `survey.required` = "1" (dashboard > mục Khảo sát). Khi bật,
   VĐV chưa gửi khảo sát thì không xem / tải được chứng nhận (chặn ở máy chủ, kể cả bản gán tay) và không được gửi email
   chứng nhận; gửi xong là mở ngay (giải bật minh chứng thì vẫn cần minh chứng được duyệt / đã nhận huy chương).
 - Bộ câu hỏi riêng từng sự kiện: `app_settings` khoá `survey.<event_id>` (JSON). Chưa soạn thì dùng DEFAULT (khảo sát mức
   độ hài lòng HCMIU Run 2026). Loại câu: grid (lưới chấm điểm 1..N theo từng tiêu chí), single (chọn một), multi (chọn
   nhiều), text (tự luận); single / multi có thể có mục "Khác" kèm ô ghi ý kiến.
-- Câu trả lời ở bảng `runner_surveys` (mỗi VĐV một dòng, gửi một lần). Lựa chọn và tiêu chí lưu bằng chữ, nên sửa bộ câu
-  hỏi sau khi đã có người trả lời không làm lệch câu trả lời cũ (thống kê tách riêng thành "lựa chọn cũ").
+- Câu trả lời ở bảng `runner_surveys` (mỗi VĐV một dòng, gửi một lần; admin "cho làm lại" = xoá dòng đó). Lựa chọn và
+  tiêu chí lưu bằng chữ, nên sửa bộ câu hỏi sau khi đã có người trả lời không làm lệch câu trả lời cũ (thống kê tách
+  riêng thành "lựa chọn cũ").
+- Dashboard: thống kê (lọc theo cự ly), danh sách từng VĐV đã / chưa gửi, phiếu trả lời của từng người, xuất CSV.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ MAX_ITEMS = 20       # tiêu chí của một lưới / lựa chọn của một
 MAX_TEXT = 2000      # câu tự luận
 MAX_OTHER = 300      # ô ghi của mục "Khác"
 LIST_LIMIT = 500     # số câu tự luận / ý kiến "Khác" trả về dashboard (CSV có đủ)
+PAGE_SIZE = 50       # danh sách từng VĐV trên dashboard
+STATUSES = ("all", "done", "none")
 
 DEFAULT = {
     "title": "Khảo sát mức độ hài lòng của vận động viên – HCMIU RUN 2026",
@@ -333,15 +337,41 @@ def _score_stats(text: str, scores: list[int], points: int, old: bool = False) -
             "counts": [scores.count(p) for p in range(1, points + 1)], **({"old": True} if old else {})}
 
 
-def results(event_id: int) -> dict:
+def _distance_key(text: str | None):
+    """3km, 6km, 10km... theo số trước; không có số thì xếp sau theo chữ."""
+    m = re.search(r"\d+(?:[.,]\d+)?", text or "")
+    return (0, float(m.group().replace(",", ".")), text or "") if m else (1, 0.0, text or "")
+
+
+def by_distance(event_id: int) -> list[dict]:
+    """Số VĐV và số đã gửi khảo sát theo từng cự ly (VĐV không ghi cự ly gộp vào dòng distance rỗng)."""
+    with database.SessionLocal() as db:
+        totals = db.execute(select(Runner.distance, func.count()).where(Runner.event_id == event_id)
+                            .group_by(Runner.distance)).all()
+        done = db.execute(select(Runner.distance, func.count()).join(RunnerSurvey, RunnerSurvey.runner_id == Runner.id)
+                          .where(Runner.event_id == event_id).group_by(Runner.distance)).all()
+    merged: dict[str, list[int]] = {}
+    for d, c in totals:
+        merged.setdefault((d or "").strip(), [0, 0])[0] += c
+    for d, c in done:
+        merged.setdefault((d or "").strip(), [0, 0])[1] += c
+    return [{"distance": d, "total": t, "done": k} for d, (t, k) in sorted(merged.items(), key=lambda x: _distance_key(x[0]))]
+
+
+def _in_distance(stmt, distance: str):
+    return stmt.where(Runner.distance == distance) if distance else stmt
+
+
+def results(event_id: int, distance: str = "") -> dict:
     """Thống kê từng câu: lưới (điểm trung bình, phân bố từng tiêu chí), chọn một / nhiều (số người mỗi lựa chọn,
-    ý kiến "Khác"), tự luận (danh sách câu trả lời, mới nhất trước)."""
+    ý kiến "Khác"), tự luận (danh sách câu trả lời, mới nhất trước). `distance` khác rỗng: chỉ tính VĐV cự ly đó."""
     conf = config(event_id)
     with database.SessionLocal() as db:
-        total = db.scalar(select(func.count()).select_from(Runner).where(Runner.event_id == event_id)) or 0
-        rows = db.execute(select(RunnerSurvey.answers, RunnerSurvey.submitted_at, Runner.bib, Runner.full_name)
-                          .join(Runner, Runner.id == RunnerSurvey.runner_id)
-                          .where(RunnerSurvey.event_id == event_id)
+        total = db.scalar(_in_distance(select(func.count()).select_from(Runner).where(Runner.event_id == event_id),
+                                       distance)) or 0
+        rows = db.execute(_in_distance(select(RunnerSurvey.answers, RunnerSurvey.submitted_at, Runner.bib, Runner.full_name)
+                                       .join(Runner, Runner.id == RunnerSurvey.runner_id)
+                                       .where(RunnerSurvey.event_id == event_id), distance)
                           .order_by(RunnerSurvey.submitted_at.desc(), Runner.bib)).all()
     people = [(_parse(a), {"bib": bib, "name": name, "at": at.isoformat(timespec="minutes") if at else None})
               for a, at, bib, name in rows]
@@ -381,7 +411,7 @@ def results(event_id: int) -> dict:
             texts = [{**who, "text": a["text"]} for a, who in got if isinstance(a.get("text"), str) and a["text"]]
             item.update(answers=texts[:LIST_LIMIT], answers_total=len(texts))
         questions.append(item)
-    return {"done": len(rows), "total": total, "questions": questions}
+    return {"done": len(rows), "total": total, "distance": distance, "questions": questions}
 
 
 def _cell(value) -> str:
@@ -390,15 +420,16 @@ def _cell(value) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
-def export_csv(event_id: int) -> tuple[bytes, int]:
+def export_csv(event_id: int, distance: str = "") -> tuple[bytes, int]:
     """CSV (UTF-8 có BOM cho Excel): mỗi VĐV đã gửi một dòng; lưới chấm điểm tách mỗi tiêu chí một cột."""
     conf = config(event_id)
     with database.SessionLocal() as db:
-        rows = db.execute(select(RunnerSurvey.answers, RunnerSurvey.submitted_at, Runner.bib, Runner.full_name,
-                                 Runner.distance, RunnerProfile.email)
-                          .join(Runner, Runner.id == RunnerSurvey.runner_id)
-                          .outerjoin(RunnerProfile, RunnerProfile.runner_id == Runner.id)
-                          .where(RunnerSurvey.event_id == event_id).order_by(Runner.bib)).all()
+        rows = db.execute(_in_distance(select(RunnerSurvey.answers, RunnerSurvey.submitted_at, Runner.bib, Runner.full_name,
+                                              Runner.distance, RunnerProfile.email)
+                                       .join(Runner, Runner.id == RunnerSurvey.runner_id)
+                                       .outerjoin(RunnerProfile, RunnerProfile.runner_id == Runner.id)
+                                       .where(RunnerSurvey.event_id == event_id), distance)
+                          .order_by(Runner.bib)).all()
     header = ["Số BIB", "Họ tên", "Cự ly", "Email", "Gửi lúc"]
     getters = []
     for i, q in enumerate(conf["questions"], 1):
@@ -425,3 +456,85 @@ def export_csv(event_id: int) -> tuple[bytes, int]:
                          at.isoformat(sep=" ", timespec="minutes") if at else ""]
                         + [_cell(get(a)) for get in getters])
     return buf.getvalue().encode("utf-8-sig"), len(rows)
+
+
+# ---------- Từng VĐV (dashboard) ----------
+
+def _bib_key(bib: str):
+    return (len(bib), bib)
+
+
+def runner_list(event_id: int, status: str = "all", q: str = "", distance: str = "", page: int = 1) -> dict:
+    """VĐV kèm trạng thái khảo sát. status: all / done (đã gửi) / none (chưa gửi). Tìm theo BIB hoặc tên (không phân
+    biệt dấu). Đã gửi xếp trước, mới nhất trước; chưa gửi theo BIB."""
+    from . import runners, vision   # tránh vòng import; vision chỉ dùng hàm chuẩn hoá BIB
+    stmt = (select(Runner.bib, Runner.full_name, Runner.bib_name, Runner.distance, Runner.certificate_token,
+                   RunnerSurvey.submitted_at)
+            .outerjoin(RunnerSurvey, RunnerSurvey.runner_id == Runner.id)
+            .where(Runner.event_id == event_id))
+    stmt = _in_distance(stmt, distance)
+    if status == "done":
+        stmt = stmt.where(RunnerSurvey.runner_id.is_not(None))
+    elif status == "none":
+        stmt = stmt.where(RunnerSurvey.runner_id.is_(None))
+    with database.SessionLocal() as db:
+        rows = db.execute(stmt).all()
+    q = q.strip()[:100]
+    if q:
+        bib, folded = vision.normalize_bib(q), runners.fold_name(q)
+        rows = [r for r in rows if r.bib == bib or (folded and (folded in runners.fold_name(r.full_name)
+                                                                 or folded in runners.fold_name(r.bib_name or "")))]
+    rows.sort(key=lambda r: (r.submitted_at is None, -(r.submitted_at.timestamp()) if r.submitted_at else 0,
+                             _bib_key(r.bib)))
+    pages = max(1, -(-len(rows) // PAGE_SIZE))
+    page = min(max(page, 1), pages)
+    on = required(event_id)
+    items = [{"bib": r.bib, "full_name": r.full_name, "bib_name": r.bib_name or "", "distance": r.distance or "",
+              "submitted_at": r.submitted_at.isoformat(timespec="minutes") if r.submitted_at else None,
+              "certificate": "none" if not r.certificate_token else "locked" if on and not r.submitted_at else "open"}
+             for r in rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]]
+    return {"results": items, "total": len(rows), "page": page, "pages": pages}
+
+
+def answer_sheet(event_id: int, runner_id: int) -> dict | None:
+    """Phiếu trả lời của một VĐV theo bộ câu hỏi hiện tại (dashboard và chính VĐV xem lại). None: chưa gửi.
+    Tiêu chí / lựa chọn đã đổi chữ vẫn hiện (đánh dấu cũ); câu đã xoá khỏi bộ câu hỏi chỉ đếm số lượng."""
+    with database.SessionLocal() as db:
+        row = db.get(RunnerSurvey, runner_id)
+    if not row or row.event_id != event_id:
+        return None
+    a = _parse(row.answers)
+    conf = config(event_id)
+    items = []
+    for i, q in enumerate(conf["questions"], 1):
+        got = a.get(q["id"]) if isinstance(a.get(q["id"]), dict) else {}
+        item = {"n": i, "type": q["type"], "text": q["text"]}
+        if q["type"] == "grid":
+            scores = _rows(got)
+            item.update(points=q["points"], low=q.get("low", ""), high=q.get("high", ""),
+                        rows=[{"text": r, "score": scores.get(r)} for r in q["rows"]]
+                        + [{"text": r, "score": v, "old": True} for r, v in scores.items() if r not in q["rows"]])
+            item["empty"] = not scores
+        elif q["type"] in ("single", "multi"):
+            choices = _choices(got)
+            other = got.get("other") if isinstance(got.get("other"), str) else ""
+            known = set(q["options"]) | ({OTHER} if q.get("other") else set())
+            item.update(choices=[{"text": c, **({} if c in known else {"old": True})} for c in choices], other=other)
+            item["empty"] = not choices
+        else:
+            text = got.get("text") if isinstance(got.get("text"), str) else ""
+            item.update(answer=text, empty=not text)
+        items.append(item)
+    removed = sum(1 for k in a if k not in {q["id"] for q in conf["questions"]})
+    return {"submitted_at": row.submitted_at.isoformat(timespec="minutes") if row.submitted_at else None,
+            "questions": items, "removed": removed}
+
+
+def reset(event_id: int, runner_id: int) -> bool:
+    """Cho VĐV làm lại: xoá câu trả lời. Giải đang bắt buộc khảo sát thì chứng nhận khoá lại đến khi gửi lại."""
+    with database.SessionLocal.begin() as db:
+        row = db.get(RunnerSurvey, runner_id)
+        if not row or row.event_id != event_id:
+            return False
+        db.delete(row)
+    return True
