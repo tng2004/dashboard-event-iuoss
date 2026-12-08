@@ -324,3 +324,10 @@ def test_zalo_webhook_and_oauth_proxy(client, game, monkeypatch):
         raise httpx.ConnectError("refused")
     monkeypatch.setattr(ts_admin.httpx, "post", down)
     assert client.post("/zalo/webhook", content=raw, headers={**sig, "host": "dash.example.com"}).status_code == 503
+
+
+def test_zalo_domain_verification_file(client):
+    r = client.get("/zalo_verifierKkMu59d9Oqro-UfhbzrjKahTk0YcgsnVCZWn.html")
+    assert r.status_code == 200 and "zalo-platform-site-verification" in r.text
+    assert client.get("/zalo_verifierKhongCo123.html").status_code == 404
+    assert client.get("/zalo_verifier..%2F..%2Fmain.html").status_code == 404

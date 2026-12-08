@@ -253,6 +253,17 @@ def create_app() -> FastAPI:
         """Trang công khai: người nhận tra cứu chứng nhận bằng email hoặc mã tra cứu."""
         return FileResponse(STATIC / "certs" / "lookup.html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/zalo_verifier{token}.html", include_in_schema=False)
+    def zalo_domain_verification(token: str):
+        """File xác thực tên miền của Zalo (developers.zalo.me), để đặt webhook/callback ở tên miền này.
+        Thả file Zalo cấp vào static/zalo/; tên lạ thì 404."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", token):
+            raise HTTPException(404)
+        file = STATIC / "zalo" / f"zalo_verifier{token}.html"
+        if not file.is_file():
+            raise HTTPException(404)
+        return FileResponse(file, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/ts-admin")
     def admissions_admin_page():
         """Dashboard Tuyển sinh IU (mini game + chatbot), mở từ dashboard tổng."""
