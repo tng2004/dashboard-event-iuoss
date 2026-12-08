@@ -236,7 +236,7 @@ async function start() {
       link.href = "/?e=" + encodeURIComponent(e.slug);
       link.textContent = e.name;
       const small = document.createElement("small");
-      small.textContent = `${KINDS[e.kind] || KINDS.other} · ${e.photos} ảnh`;
+      small.textContent = KINDS[e.kind] || KINDS.other;
       link.append(small);
       const item = document.createElement("li");
       item.append(link);
@@ -249,7 +249,7 @@ async function start() {
   if (event_.features && event_.features.photos === false) event_.photos = 0;
   $("title").textContent = event_.name;
   document.title = event_.name;
-  $("eyebrow").textContent = `${KINDS[event_.kind] || KINDS.other} · ${event_.photos} ảnh`;
+  $("eyebrow").textContent = KINDS[event_.kind] || KINDS.other;
   $("lead").textContent = event_.bib
     ? "Gửi một tấm selfie hoặc nhập số BIB, hệ thống sẽ tìm những khoảnh khắc có bạn."
     : "Gửi một tấm selfie, hệ thống sẽ tìm những khoảnh khắc có bạn.";

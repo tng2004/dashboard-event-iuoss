@@ -294,7 +294,7 @@ async function start() {
   document.title = event_.name;
   $("find-link").href = "/?e=" + encodeURIComponent(slug);
   $("find-hint").textContent = event_.photos
-    ? `Đã có ${event_.photos} ảnh.`
+    ? ""
     : "Ảnh sự kiện sẽ được cập nhật sau khi giải diễn ra. Bạn quay lại sau nhé.";
   $("find-link").hidden = !event_.photos || !event_.bib;
   $("find-hint").hidden = Boolean(event_.photos);
