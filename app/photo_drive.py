@@ -23,6 +23,14 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}   # giống indexer.EXTENSIONS
 from .yb_jobs import DRIVE_API, FOLDER, _drive_error, _get, folder_id
 
 MAX_DEPTH = 6
+# Google tạm chặn (403 trang "Sorry…", 429, rateLimitExceeded) khi tải nhiều liên tục: chờ rồi thử lại đúng ảnh đó,
+# hết lượt chờ vẫn bị chặn thì dừng cả việc (chạy lại cùng link sẽ tải tiếp phần còn thiếu).
+BLOCK_WAITS = (60, 120, 240, 480, 900)
+PAUSE = 1.0   # nghỉ giữa hai ảnh để đỡ bị chặn
+
+
+class Blocked(Exception):
+    pass
 
 
 class DriveError(Exception):
@@ -136,6 +144,25 @@ def _target(dest: Path, f: dict) -> Path | None:
     return path
 
 
+def _fetch(file_id: str) -> bytes:
+    try:
+        return _get(f"{DRIVE_API}/{file_id}?alt=media&supportsAllDrives=true&key={settings.yb_google_api_key}",
+                    timeout=180)
+    except urllib.error.HTTPError as exc:
+        body = b""
+        try:
+            body = exc.read()
+        except Exception:
+            pass
+        if exc.code == 429 or (exc.code == 403 and (b"Sorry" in body or b"automated" in body
+                                                    or b"ateLimitExceeded" in body)):
+            raise Blocked() from None
+        exc.read = lambda body=body: body   # _drive_error đọc lại lý do
+        raise DriveError(_drive_error(exc)) from None
+    except Exception as exc:
+        raise DriveError(_drive_error(exc)) from None
+
+
 def _download_all(dest: Path, fid: str) -> None:
     files: list = []
     _list(fid, (), files)
@@ -159,11 +186,25 @@ def _download_all(dest: Path, fid: str) -> None:
                     _job["done"] += 1
                     _job["skipped"] += 1
                 continue
-            try:
-                data = _get(f"{DRIVE_API}/{f['id']}?alt=media&supportsAllDrives=true"
-                            f"&key={settings.yb_google_api_key}", timeout=180)
-            except Exception as exc:
-                raise DriveError(_drive_error(exc)) from None
+            data = None
+            for wait in (*BLOCK_WAITS, None):
+                try:
+                    data = _fetch(f["id"])
+                    break
+                except Blocked:
+                    if wait is None or _cancel.is_set():
+                        break
+                    _update(note=f"Google tạm chặn vì tải nhiều liên tục, chờ {wait // 60} phút rồi thử lại "
+                                 f"(đã tải {_job['new']} ảnh)…")
+                    if _cancel.wait(wait):
+                        break
+            if data is None:
+                if _cancel.is_set():
+                    break
+                _update(note=f"Dừng: Google vẫn chặn tải sau ~{sum(BLOCK_WAITS) // 60} phút chờ. Ảnh đã tải được "
+                             "giữ nguyên; chạy lại cùng link sau vài giờ để tải tiếp phần còn thiếu.")
+                return
+            _update(note=f"Thư mục Drive có {len(files)} ảnh")
             if len(data) > limit:
                 raise DriveError(f"lớn hơn {settings.drive_max_photo_mb} MB")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -175,6 +216,7 @@ def _download_all(dest: Path, fid: str) -> None:
                 _job["new"] += 1
                 _job["bytes"] += len(data)
             quota_hits = 0
+            _cancel.wait(PAUSE)
         except Exception as exc:
             error = str(exc) if isinstance(exc, DriveError) else f"lỗi ({exc.__class__.__name__})"
         if error:

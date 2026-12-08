@@ -2196,7 +2196,20 @@ def test_drive_import(client, monkeypatch):
         parent = re.search(r"%27([A-Za-z0-9]+)%27", url).group(1)
         return _json.dumps({"files": listing[parent]}).encode()
 
-    monkeypatch.setattr(photo_drive, "_get", fake_get)
+    blocked = {"fileB000001": 1}   # lần đầu tải ảnh b bị Google tạm chặn, chờ rồi thử lại được
+
+    def flaky_get(url, timeout=60):
+        m = re.search(r"/files/([A-Za-z0-9]+)\?alt=media", url)
+        if m and blocked.get(m.group(1), 0) > 0:
+            blocked[m.group(1)] -= 1
+            import io
+            import urllib.error
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b"<title>Sorry...</title>"))
+        return fake_get(url, timeout)
+
+    monkeypatch.setattr(photo_drive, "_get", flaky_get)
+    monkeypatch.setattr(photo_drive, "BLOCK_WAITS", (0, 0))
+    monkeypatch.setattr(photo_drive, "PAUSE", 0)
 
     def run_once():
         job = client.post(f"{api}/events/drive-run/drive-import", json={"link": link}, headers=auth)
@@ -2219,6 +2232,12 @@ def test_drive_import(client, monkeypatch):
     assert not list(dest.rglob(".*.part"))
     job = run_once()
     assert job["new"] == 0 and job["skipped"] == 2
+
+    (dest / "Đích" / "b_x.JPG").unlink()
+    blocked["fileB000001"] = 99   # bị chặn mãi: hết lượt chờ thì dừng cả việc, không đánh lỗi từng ảnh
+    job = run_once()
+    assert job["state"] == "done" and job["failed"] == 0 and job["note"].startswith("Dừng: Google vẫn chặn")
+    assert not (dest / "Đích" / "b_x.JPG").exists()
 
 
 def test_photo_gallery(client):
