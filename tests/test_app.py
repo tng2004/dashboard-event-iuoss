@@ -1892,6 +1892,119 @@ def test_emergency_contact(client):
     assert get("961")["name"] == "Lê Văn Bố" and get("962")["name"] == "Trần Mẹ"
 
 
+def test_certificate_survey(client):
+    """Khảo sát trước khi nhận chứng nhận: bật theo sự kiện thì VĐV chưa gửi khảo sát không xem / tải / nhận email chứng
+    nhận; gửi một lần (kiểm tra đủ câu bắt buộc), xong là mở ngay; dashboard xem thống kê, sửa bộ câu hỏi, xuất CSV."""
+    import io
+
+    from PIL import Image
+
+    from app.db import AdminUser
+
+    add_event("survey", TMP, kind="run")
+    import_runners("survey", ("Số BIB,Họ tên,SĐT,Cự ly,Email,CCCD\n"
+                              "9001,Đoàn Minh Khoa,0901009001,6km,khoa@example.com,001203009001\n"
+                              "9002,Vũ Thu Hà,0901009002,3km,ha@example.com,001203009002\n").encode())
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="svboss", full_name="Chủ", password_hash=hash_code("mat-khau-chu")))
+    api, ev = "/api/admin", "/api/admin/events/survey"
+    boss = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "svboss", "password": "mat-khau-chu"})
+            .json()["session"]}
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 850), (250, 245, 230)).save(buf, "PNG")
+    client.post(f"{ev}/certificates/template", headers=boss, files={"file": ("mau.png", buf.getvalue(), "image/png")})
+    for bib in ("9001", "9002"):
+        client.post(f"{ev}/runners/{bib}/certificate/generate", headers=boss)
+
+    def login(cccd):
+        return {"X-Runner-Session": client.post("/api/events/survey/runner/login", json={"id_number": cccd}).json()["session"]}
+    khoa, ha = login("001203009001"), login("001203009002")
+    me = client.get("/api/events/survey/runner/me", headers=khoa).json()
+    assert me["survey"] == {"required": False, "done": False, "submitted_at": None} and me["certificate"]
+    assert client.get("/api/events/survey/runner/survey", headers=khoa).status_code == 404
+    assert client.post("/api/events/survey/runner/survey", headers=khoa, json={"answers": {}}).status_code == 409
+
+    # chưa soạn: bộ câu hỏi mặc định (HCMIU Run 2026); bật lên thì chứng nhận bị khoá tới khi gửi khảo sát
+    state = client.get(f"{ev}/survey", headers=boss).json()
+    assert state["saved"] is False and state["required"] is False
+    assert [q["type"] for q in state["config"]["questions"]] == ["grid", "single", "multi", "single", "text"]
+    assert client.put(f"{ev}/survey/settings", headers=boss, json={"required": True}).json()["required"] is True
+    me = client.get("/api/events/survey/runner/me", headers=khoa).json()
+    assert me["certificate"] is None and me["survey"]["required"] is True and me["survey"]["done"] is False
+    from sqlalchemy import select
+
+    from app.db import Runner
+    with database.SessionLocal() as db:
+        token = db.scalar(select(Runner.certificate_token).where(Runner.bib == "9001"))
+    assert client.get(f"/api/events/survey/certificates/{token}").status_code == 403
+    assert client.get(f"/api/events/survey/certificates/{token}/view").status_code == 403
+    assert client.post(f"{ev}/runners/9001/certificate/send", headers=boss).status_code == 400
+    assert client.get(f"{ev}/certificates/mail", headers=boss).json()["counts"]["locked"] == 2
+
+    form = client.get("/api/events/survey/runner/survey", headers=khoa).json()
+    q1, q2, q3, q4, q5 = form["questions"]
+    assert form["done"] is False and form["title"] and len(q1["rows"]) == 8 and q1["points"] == 5 and q3["other"]
+
+    def send(answers, who=khoa):
+        return client.post("/api/events/survey/runner/survey", headers=who, json={"answers": answers})
+    full = {q1["id"]: {"rows": {row: 5 for row in q1["rows"]}}, q2["id"]: {"choice": "Hài lòng"},
+            q3["id"]: {"choices": ["Kết nối bạn bè và cộng đồng IU", "Khác"], "other": "=HYPERLINK(1)"},
+            q4["id"]: {"choice": "Chắc chắn có"}, q5["id"]: {"text": "  Thêm trạm nước ở km 2  "}}
+    missing = {**full, q1["id"]: {"rows": {q1["rows"][0]: 4}}}
+    r = send(missing)
+    assert r.status_code == 400 and "Câu 1" in r.json()["detail"] and "7 tiêu chí" in r.json()["detail"]
+    assert "Câu 2" in send({**full, q2["id"]: {}}).json()["detail"]
+    assert "Câu 2" in send({**full, q2["id"]: {"choice": "Không có lựa chọn này"}}).json()["detail"]
+    assert "Khác" in send({**full, q3["id"]: {"choices": ["Khác"], "other": "  "}}).json()["detail"]
+    assert "Câu 1" in send({**full, q1["id"]: {"rows": {row: 6 for row in q1["rows"]}}}).json()["detail"]   # ngoài thang
+    assert client.get("/api/events/survey/runner/me", headers=khoa).json()["survey"]["done"] is False
+
+    # câu tự luận không bắt buộc; gửi đủ thì chứng nhận mở ngay, không gửi lại được
+    me = send({**full, q1["id"]: {"rows": {**full[q1["id"]]["rows"], q1["rows"][0]: 3}}}).json()
+    assert me["survey"]["done"] is True and me["certificate"]
+    assert client.get(me["certificate"]).status_code == 200 and client.get(me["certificate"] + "/view").status_code == 200
+    assert send(full).status_code == 409
+    assert client.get(f"{ev}/certificates/mail", headers=boss).json()["counts"]["locked"] == 1
+    me = send({q1["id"]: {"rows": {row: 2 for row in q1["rows"]}}, q2["id"]: {"choice": "Hài lòng"},
+               q3["id"]: {"choices": ["Có những trải nghiệm vui vẻ và đáng nhớ"]}, q4["id"]: {"choice": "Không"}}, ha).json()
+    assert me["survey"]["done"] is True and me["certificate"]
+
+    # dashboard: thống kê từng câu, ý kiến "Khác", câu tự luận; CSV an toàn với Excel
+    res = client.get(f"{ev}/survey", headers=boss).json()["results"]
+    assert res["done"] == 2 and res["total"] == 2
+    grid, single, multi, _, text = res["questions"]
+    assert grid["rows"][0] == {"text": q1["rows"][0], "n": 2, "avg": 2.5, "counts": [0, 1, 1, 0, 0]}
+    assert {o["text"]: o["count"] for o in single["options"]}["Hài lòng"] == 2
+    assert {o["text"]: o["count"] for o in multi["options"]}["Khác"] == 1
+    assert multi["others"][0]["bib"] == "9001" and multi["others"][0]["text"] == "=HYPERLINK(1)"
+    assert text["n"] == 1 and text["answers"][0]["text"] == "Thêm trạm nước ở km 2"
+    csv_text = client.get(f"{ev}/survey.csv", headers=boss).content.decode("utf-8-sig")
+    assert f"Câu 1 · {q1['rows'][0]}" in csv_text and "'=HYPERLINK(1)" in csv_text and "9002,Vũ Thu Hà" in csv_text
+
+    # sửa bộ câu hỏi: câu trả lời cũ giữ nguyên, lựa chọn đã đổi chữ thành "lựa chọn cũ"; kiểm tra dữ liệu sai
+    conf = state["config"]
+    conf["questions"][1]["options"] = ["Rất hài lòng", "Khá hài lòng", "Bình thường", "Không hài lòng"]
+    conf["questions"][2]["options"].append("Khác.")   # mục "Khác" đã tự có: bỏ dòng trùng
+    saved = client.put(f"{ev}/survey", headers=boss, json={"config": conf}).json()
+    assert saved["saved"] is True and "Khác." not in saved["config"]["questions"][2]["options"]
+    single = saved["results"]["questions"][1]
+    assert {o["text"]: (o["count"], o.get("old", False)) for o in single["options"]}["Hài lòng"] == (2, True)
+    bad = client.put(f"{ev}/survey", headers=boss, json={"config": {**conf, "questions": []}})
+    assert bad.status_code == 400 and "ít nhất một câu" in bad.json()["detail"]
+    bad = client.put(f"{ev}/survey", headers=boss, json={"config": {**conf, "questions": [{"type": "single", "text": "A",
+                                                                                          "options": ["Một"]}]}})
+    assert bad.status_code == 400 and "lựa chọn" in bad.json()["detail"]
+
+    # VĐV đã làm khảo sát thì không xoá nhầm được; bảng chứng nhận có trạng thái khảo sát; tắt thì không còn yêu cầu
+    assert client.delete(f"{ev}/runners/9001", headers=boss).status_code == 409
+    rows = client.get(f"{ev}/certificates/runners", headers=boss).json()["items"]
+    assert {r["bib"]: r["survey"] for r in rows} == {"9001": "done", "9002": "done"}
+    client.put(f"{ev}/survey/settings", headers=boss, json={"required": False})
+    assert client.get("/api/events/survey/runner/me", headers=ha).json()["survey"]["required"] is False
+    assert {r["bib"]: r["survey"] for r in client.get(f"{ev}/certificates/runners", headers=boss).json()["items"]} == \
+        {"9001": "", "9002": ""}
+
+
 def test_ipv6_loopback_forwarder():
     """[::1]:cổng chuyển nguyên vẹn sang 127.0.0.1:cổng (Cloudflare Tunnel đặt "localhost" trên Windows)."""
     import asyncio

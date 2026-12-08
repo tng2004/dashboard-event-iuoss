@@ -1662,7 +1662,8 @@ function showCertMail(s) {
   $("cm-c-old").textContent = n(c.old);
   $("cm-c-noemail").textContent = n(c.no_email);
   $("cm-c-sub").textContent = `${n(c.with_cert)} VĐV có chứng nhận, ${n(c.with_email)} người có email hợp lệ.` +
-    (c.locked ? ` ${n(c.locked)} VĐV chờ duyệt minh chứng nên chưa gửi.` : "") +
+    (c.locked ? ` ${n(c.locked)} VĐV chưa được nhận (${[pf.required ? "chờ duyệt minh chứng" : "",
+      sv.data && sv.data.required ? "chưa gửi khảo sát" : ""].filter(Boolean).join(" / ") || "chưa đủ điều kiện"}) nên chưa gửi.` : "") +
     (c.old ? " “Bản cũ”: chứng nhận đã được tạo lại sau khi gửi." : "");
   updateMailButton();
   showMailJob(s.job, s.busy);
@@ -2009,7 +2010,8 @@ function certRunnerRow(r) {
     el("td", { class: "strong", text: r.bib }),
     el("td", {}, el("span", { text: r.full_name }), el("span", { class: "sub", text: r.distance || "" })),
     el("td", { class: r.email_valid ? "" : "muted", text: r.email || "— chưa có —" }),
-    el("td", {}, tag(ct, ck), r.proof ? el("span", { class: "sub", text: `Minh chứng: ${PF_LABEL[r.proof]}` }) : null),
+    el("td", {}, tag(ct, ck), r.proof ? el("span", { class: "sub", text: `Minh chứng: ${PF_LABEL[r.proof]}` }) : null,
+      r.survey ? el("span", { class: "sub", text: `Khảo sát: ${r.survey === "done" ? "đã gửi" : "chưa gửi"}` }) : null),
     el("td", {}, tag(mt, mk), r.mail_at ? el("span", { class: "sub", text: when(r.mail_at) }) : null),
     el("td", { class: "actions" },
       r.cert !== "none" ? el("button", { type: "button", class: "btn ghost sm", text: "Xem", title: "Xem chứng nhận ngay trên trang",
@@ -2259,6 +2261,265 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") stepProofViewer(-1);
   else if (e.key === "ArrowRight") stepProofViewer(1);
 });
+
+/* ---------- E-certificate: khảo sát trước khi nhận chứng nhận (app/surveys.py) ----------
+   Bật "Bắt buộc": VĐV làm khảo sát ở Không gian Runner, gửi xong mới xem / tải / được gửi email chứng nhận.
+   Tab Kết quả: thống kê từng câu (lưới điểm: phân bố 1..N + điểm trung bình, có bảng số; chọn một / nhiều: tỉ lệ người
+   chọn; tự luận và ý kiến "Khác": danh sách). Tab Bộ câu hỏi: soạn riêng cho sự kiện, lựa chọn / tiêu chí mỗi dòng một mục. */
+const sv = { tab: "results", data: null, draft: null, dirty: false };
+const SV_TYPE = { grid: "Lưới chấm điểm", single: "Chọn một", multi: "Chọn nhiều", text: "Tự luận" };
+/* Phân bố điểm: hai đầu đỏ (thấp) / xanh (cao), giữa xám. Thang 5 (mặc định) là #a61e22 #e8605f #d9d9d9 #519ced #1757ac:
+   các màu kề nhau phân biệt được cả khi mù màu đỏ-lục; xám và xanh nhạt tương phản thấp với nền trắng nên luôn có
+   chú giải, số trung bình, tooltip từng đoạn và "Bảng số liệu". */
+const SV_RED = ["#7f1619", "#a61e22", "#c8393a", "#e8605f", "#f08a8a"];    // xa -> gần giữa
+const SV_BLUE = ["#84b9f3", "#519ced", "#2370cd", "#1757ac", "#0f4a96"];   // gần giữa -> xa
+const svAvg = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+function svColors(points) {
+  const arm = Math.floor(points / 2);
+  const pick = (list) => {
+    if (arm === 2) return [list[1], list[3]];
+    const start = Math.max(0, Math.floor((5 - arm) / 2));
+    return list.slice(start, start + arm);
+  };
+  return [...pick(SV_RED), ...(points % 2 ? ["#d9d9d9"] : []), ...pick(SV_BLUE)];
+}
+function svSwatch(color) {
+  const s = el("i", { class: "sv-sw" });
+  s.style.background = color;   // CSSOM, hợp CSP
+  return s;
+}
+
+async function loadSurvey() {
+  if (!slug) return;
+  const data = await api(evPath("/survey"));
+  if (view !== "certs") return;
+  showSurvey(data);
+}
+
+function showSurvey(data) {
+  sv.data = data;
+  const r = data.results;
+  $("sv-card").hidden = false;
+  $("sv-required").checked = data.required;
+  $("sv-help").textContent = data.required
+    ? `Đang bật: ${n(r.done)}/${n(r.total)} VĐV đã gửi khảo sát (${pct(r.done, r.total)}%). VĐV chưa gửi không xem / tải được ` +
+      "chứng nhận và không được gửi email chứng nhận; gửi xong là mở ngay ở Không gian Runner."
+    : `Đang tắt: VĐV nhận chứng nhận không cần khảo sát.${r.done ? ` Đã có ${n(r.done)} VĐV gửi khảo sát.` : ""} ` +
+      "Bật lên thì Không gian Runner hiện khảo sát ngay trên mục chứng nhận." + (data.saved ? "" : " Chưa soạn riêng: đang dùng bộ câu hỏi mẫu HCMIU Run 2026.");
+  if (!sv.dirty) fillSurveyEditor(data.config);
+  showSurveyTab();
+  $("sv-csv").hidden = !r.done;
+  $("sv-results").replaceChildren(...(r.done
+    ? r.questions.map((q, i) => el("section", { class: "sv-res" },
+      el("div", { class: "sv-res-head" }, el("b", { text: `Câu ${i + 1}. ${q.text}` }),
+        el("span", { class: "muted small", text: `${SV_TYPE[q.type]} · ${n(q.n)} người trả lời` })),
+      q.type === "grid" ? svGridResult(q) : q.type === "text" ? svAnswers("", q.answers, q.answers_total, true) : svChoiceResult(q)))
+    : [el("p", { class: "muted small", text: "Chưa có VĐV nào gửi khảo sát." })]));
+  $("sv-e-warn").hidden = !r.done;
+  $("sv-e-warn").textContent = `Đã có ${n(r.done)} VĐV gửi khảo sát. Sửa bộ câu hỏi không bắt họ làm lại; câu trả lời cũ giữ nguyên ` +
+    "chữ đã chọn, lựa chọn / tiêu chí bị đổi chữ hoặc xoá được thống kê riêng là “lựa chọn cũ”.";
+}
+
+function showSurveyTab() {
+  setSeg("sv-tabs", sv.tab);
+  $("sv-results").hidden = sv.tab !== "results";
+  $("sv-editor").hidden = sv.tab !== "edit";
+}
+
+/* Lưới chấm điểm: mỗi tiêu chí một thanh 100% chia theo số người chọn từng điểm, kèm điểm trung bình; có bảng số. */
+function svGridResult(q) {
+  const colors = svColors(q.points);
+  const label = (p) => (p === 1 && q.low ? `1 · ${q.low}` : p === q.points && q.high ? `${p} · ${q.high}` : String(p));
+  const legend = el("div", { class: "sv-legend", "aria-hidden": "true" },
+    ...colors.map((c, k) => el("span", {}, svSwatch(c), label(k + 1))));
+  const rows = q.rows.map((r) => {
+    const stack = el("div", { class: "sv-stack", role: "img",
+      "aria-label": `${r.text}: ${r.counts.map((c, k) => `${k + 1} điểm ${c} người`).join(", ")}` });
+    r.counts.forEach((c, k) => {
+      if (!c) return;
+      const seg = el("i", { title: `${label(k + 1)}: ${n(c)} người (${pct(c, r.n)}%)` });
+      seg.style.background = colors[k];
+      seg.style.flexGrow = String(c);
+      stack.append(seg);
+    });
+    return el("div", { class: `sv-grid-row${r.old ? " old" : ""}` },
+      el("span", { class: "sv-crit", text: r.old ? `${r.text} (tiêu chí cũ)` : r.text }), stack,
+      el("span", { class: "sv-num" }, el("b", { text: r.avg == null ? "—" : svAvg.format(r.avg) }),
+        el("small", { text: ` / ${q.points} · ${n(r.n)} người` })));
+  });
+  const table = el("details", { class: "sv-more" }, el("summary", { text: "Bảng số liệu" }),
+    el("div", { class: "table-wrap" }, el("table", { class: "table" },
+      el("thead", {}, el("tr", {}, el("th", { text: "Tiêu chí" }), ...colors.map((_, k) => el("th", { text: `${k + 1} điểm` })),
+        el("th", { text: "Trung bình" }), el("th", { text: "Số người" }))),
+      el("tbody", {}, ...q.rows.map((r) => el("tr", {}, el("td", { class: "wrap", text: r.old ? `${r.text} (tiêu chí cũ)` : r.text }),
+        ...r.counts.map((c) => el("td", { text: n(c) })), el("td", { text: r.avg == null ? "—" : svAvg.format(r.avg) }),
+        el("td", { text: n(r.n) })))))));
+  return [legend, el("div", { class: "sv-rows" }, ...rows), table];
+}
+
+/* Chọn một / chọn nhiều: mỗi lựa chọn một thanh, dài theo tỉ lệ người trả lời câu đó đã chọn. */
+function svChoiceResult(q) {
+  const rows = q.options.map((o) => {
+    const bar = el("i", { title: `${o.text}: ${n(o.count)} người (${pct(o.count, q.n)}%)` });
+    bar.style.width = `${q.n ? (o.count / q.n) * 100 : 0}%`;
+    return el("div", { class: `sv-bar-row${o.old ? " old" : ""}` },
+      el("span", { class: "sv-crit", text: o.old ? `${o.text} (lựa chọn cũ)` : o.text }), el("span", { class: "sv-bar" }, bar),
+      el("span", { class: "sv-num" }, el("b", { text: n(o.count) }), el("small", { text: ` · ${pct(o.count, q.n)}%` })));
+  });
+  const parts = [el("div", { class: "sv-rows" }, ...rows)];
+  if (q.type === "multi") parts.unshift(el("p", { class: "muted small", text: "Mỗi người chọn được nhiều đáp án: tỉ lệ tính trên số người trả lời câu này." }));
+  if (q.others_total) parts.push(svAnswers(`Ý kiến ở mục “${sv.data.other}” (${n(q.others_total)})`, q.others, q.others_total, false));
+  return parts;
+}
+
+function svAnswers(title, items, total, open) {
+  if (!items.length) return el("p", { class: "muted small", text: "Chưa có câu trả lời." });
+  const list = el("ul", { class: "sv-answers" }, ...items.map((a) => el("li", {}, el("p", { text: a.text }),
+    el("span", { class: "muted small", text: `${a.bib} · ${a.name}${a.at ? ` · ${when(a.at)}` : ""}` }))));
+  const more = total > items.length ? el("p", { class: "muted small", text: `Hiện ${n(items.length)}/${n(total)} ý kiến mới nhất, xem đủ trong file CSV.` }) : null;
+  return open ? [list, more] : el("details", { class: "sv-more" }, el("summary", { text: title }), list, more);
+}
+
+/* ---------- Soạn bộ câu hỏi ---------- */
+const svLines = (text) => text.split("\n").map((s) => s.trim()).filter(Boolean);
+
+function fillSurveyEditor(conf) {
+  sv.draft = JSON.parse(JSON.stringify(conf));
+  $("sv-e-title").value = sv.draft.title || "";
+  $("sv-e-intro").value = sv.draft.intro || "";
+  $("sv-e-thanks").value = sv.draft.thanks || "";
+  renderSurveyEditor();
+  setSurveyDirty(false);
+}
+function setSurveyDirty(on) {
+  sv.dirty = on;
+  $("sv-e-dirty").hidden = !on;
+}
+function svChangeType(q, type) {
+  q.type = type;
+  if (type === "grid") {
+    q.rows = q.rows || q.options || [];
+    q.points = q.points || 5;
+    if (q.low === undefined) q.low = "Rất không hài lòng";
+    if (q.high === undefined) q.high = "Rất hài lòng";
+  } else if (type === "text") {
+    if (q.long === undefined) q.long = true;
+  } else {
+    q.options = q.options || q.rows || [];
+    if (q.other === undefined) q.other = false;
+  }
+}
+
+function renderSurveyEditor() {
+  $("sv-e-list").replaceChildren(...sv.draft.questions.map(svEditorItem));
+}
+
+function svEditorItem(q, i) {
+  const qs = sv.draft.questions;
+  const dirty = () => setSurveyDirty(true);
+  const area = (value, rows, max, label, set) => {
+    const t = el("textarea", { rows, maxlength: max, "aria-label": label, oninput: (e) => { set(e.target.value); dirty(); } });
+    t.value = value;
+    return t;
+  };
+  const field = (label, control) => el("label", { class: "field" }, el("span", { text: label }), control);
+  const check = (label, on, set) => el("label", { class: "check" },
+    el("input", { type: "checkbox", checked: on, onchange: (e) => { set(e.target.checked); dirty(); } }), el("span", { text: label }));
+  const move = (d) => {
+    [qs[i], qs[i + d]] = [qs[i + d], qs[i]];
+    renderSurveyEditor();
+    dirty();
+  };
+  const head = el("div", { class: "sv-e-head" },
+    el("b", { text: `Câu ${i + 1}` }),
+    el("select", { "aria-label": `Loại câu ${i + 1}`, onchange: (e) => { svChangeType(q, e.target.value); renderSurveyEditor(); dirty(); } },
+      ...Object.entries(SV_TYPE).map(([v, t]) => el("option", { value: v, text: t, selected: v === q.type }))),
+    check("Bắt buộc", q.required, (v) => { q.required = v; }),
+    el("span", { class: "row" },
+      el("button", { type: "button", class: "btn ghost sm icon-only", text: "↑", title: "Đưa lên", "aria-label": `Đưa câu ${i + 1} lên`,
+        disabled: i === 0, onclick: () => move(-1) }),
+      el("button", { type: "button", class: "btn ghost sm icon-only", text: "↓", title: "Đưa xuống", "aria-label": `Đưa câu ${i + 1} xuống`,
+        disabled: i === qs.length - 1, onclick: () => move(1) }),
+      el("button", { type: "button", class: "btn ghost sm", text: "Xoá", onclick: () => {
+        if (qs.length === 1) { toast("Khảo sát cần ít nhất một câu hỏi.", true); return; }
+        if (!confirmText(`Xoá câu ${i + 1}?`)) return;
+        qs.splice(i, 1);
+        renderSurveyEditor();
+        dirty();
+      } })));
+  const body = [head, field("Nội dung câu hỏi", area(q.text || "", 2, 500, `Nội dung câu ${i + 1}`, (v) => { q.text = v; }))];
+  if (q.type === "grid") {
+    const points = el("input", { type: "number", min: 2, max: 10, value: q.points || 5,
+      oninput: (e) => { q.points = Number(e.target.value); dirty(); } });
+    const text = (value, label, set) => el("input", { value: value || "", maxlength: 60, "aria-label": label,
+      oninput: (e) => { set(e.target.value); dirty(); } });
+    body.push(field("Tiêu chí (mỗi dòng một tiêu chí)", area((q.rows || []).join("\n"), Math.max(3, (q.rows || []).length), 6000,
+      "Tiêu chí", (v) => { q.rows = svLines(v); })),
+    el("div", { class: "sv-e-scale" }, field("Thang điểm (1 đến…)", points),
+      field("Nhãn điểm thấp nhất", text(q.low, "Nhãn điểm thấp nhất", (v) => { q.low = v; })),
+      field("Nhãn điểm cao nhất", text(q.high, "Nhãn điểm cao nhất", (v) => { q.high = v; }))));
+  } else if (q.type === "text") {
+    body.push(check("Ô nhập nhiều dòng", q.long !== false, (v) => { q.long = v; }));
+  } else {
+    body.push(field("Lựa chọn (mỗi dòng một lựa chọn)", area((q.options || []).join("\n"), Math.max(3, (q.options || []).length), 6000,
+      "Lựa chọn", (v) => { q.options = svLines(v); })),
+    check(`Thêm mục “${sv.data ? sv.data.other : "Khác"}” có ô ghi ý kiến`, Boolean(q.other), (v) => { q.other = v; }));
+  }
+  return el("div", { class: "sv-e-q" }, ...body);
+}
+
+$("sv-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  sv.tab = b.dataset.v;
+  showSurveyTab();
+});
+for (const id of ["sv-e-title", "sv-e-intro", "sv-e-thanks"]) $(id).addEventListener("input", () => setSurveyDirty(true));
+for (const b of document.querySelectorAll("[data-add]")) {
+  b.onclick = () => {
+    const q = { id: "", type: b.dataset.add, text: "", required: true };
+    svChangeType(q, q.type);
+    sv.draft.questions.push(q);
+    renderSurveyEditor();
+    setSurveyDirty(true);
+    const last = $("sv-e-list").lastElementChild;
+    if (last) last.querySelector("textarea").focus();
+  };
+}
+$("sv-e-default").onclick = () => {
+  if (!sv.data || !confirmText("Thay nội dung đang soạn bằng bộ câu hỏi mẫu HCMIU Run 2026? Bấm “Lưu bộ câu hỏi” để áp dụng.")) return;
+  fillSurveyEditor(sv.data.default);
+  setSurveyDirty(true);
+};
+$("sv-e-save").onclick = (e) => busy(e.currentTarget, async () => {
+  const conf = { ...sv.draft, title: $("sv-e-title").value, intro: $("sv-e-intro").value, thanks: $("sv-e-thanks").value };
+  const done = sv.data ? sv.data.results.done : 0;
+  if (done && !confirmText(`Đã có ${n(done)} VĐV gửi khảo sát. Lưu bộ câu hỏi mới? Câu trả lời đã gửi vẫn được giữ.`)) return;
+  const data = await api(evPath("/survey"), { method: "PUT", json: { config: conf } });
+  setSurveyDirty(false);
+  showSurvey(data);
+  toast("Đã lưu bộ câu hỏi khảo sát.");
+});
+$("sv-required").onchange = (e) => {
+  const on = e.target.checked;
+  const text = on
+    ? "Bật khảo sát bắt buộc? VĐV chưa gửi khảo sát sẽ KHÔNG xem / tải được chứng nhận (kể cả bản đã tạo) và không được gửi email chứng nhận." +
+      (sv.dirty ? " Lưu ý: bộ câu hỏi đang có thay đổi CHƯA LƯU, VĐV sẽ thấy bản đã lưu." : "")
+    : "Tắt khảo sát? Mọi VĐV có chứng nhận sẽ xem / tải được ngay, không cần khảo sát.";
+  if (!confirmText(text)) { e.target.checked = !on; return; }
+  busy(null, async () => {
+    try {
+      showSurvey(await api(evPath("/survey/settings"), { method: "PUT", json: { required: on } }));
+    } catch (error) {
+      e.target.checked = !on;
+      throw error;
+    }
+    toast(on ? "Đã bật: VĐV cần gửi khảo sát để nhận chứng nhận." : "Đã tắt khảo sát trước khi nhận chứng nhận.");
+    await Promise.all([loadCertMail(true).catch(() => {}), loadCertRunners().catch(() => {})]);
+  });
+};
+$("sv-csv").onclick = (e) => busy(e.currentTarget, () => download(evPath("/survey.csv"), "khao-sat.csv"));
 
 /* ---------- Sự kiện ---------- */
 let editing = null;
@@ -2900,7 +3161,7 @@ $("rl-delete").onclick = (e) => {
 const LOADERS = {
   overview: loadOverview,
   pickup: async (quiet) => { await loadPickupCounts(); if (!quiet && !pickupCurrent) $("pk-result").hidden = true; },
-  medals: loadMedals, runners: loadRunners, photos: loadPhotos, certs: async () => { cr.picked.clear(); await Promise.all([loadCerts(), loadProofs(), loadCertMail(), loadCertRunners()]); }, events: loadEventsPage, terms: () => Promise.all([loadTerms(), loadGeo()]),
+  medals: loadMedals, runners: loadRunners, photos: loadPhotos, certs: async () => { cr.picked.clear(); await Promise.all([loadCerts(), loadProofs(), loadSurvey().catch(() => { $("sv-card").hidden = true; }), loadCertMail(), loadCertRunners()]); }, events: loadEventsPage, terms: () => Promise.all([loadTerms(), loadGeo()]),
   admins: loadAdmins, roles: loadMatrix, waiver: loadWaiver, smtp: async () => { await loadSmtp(); await loadTemplate(); await loadSendStatus(); }, landing: loadFeatures, logs: async () => { lg.page = 1; await loadLogs(); },
   import: async () => { $("im-result").hidden = true; },
 };

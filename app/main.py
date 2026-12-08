@@ -23,7 +23,8 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import admin, cert_admin, certgen, emergency, face_models, features, loopback6, permissions, proofs, runners, vision, yb_admin
+from . import (admin, cert_admin, certgen, emergency, face_models, features, loopback6, permissions, proofs, runners, surveys,
+               vision, yb_admin)
 from .config import settings
 from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore, load_sessions, save_sessions
@@ -534,12 +535,15 @@ def runner_json(event: Event, runner: Runner):
     proof_required, proof = proofs.for_runner(event.id, runner.id)
     medal = proof_required and proofs.has_medal(runner.id)   # nhận huy chương ở vạch đích = đã hoàn thành
     unlocked = not proof_required or medal or bool(proof and proof["s"] == "approved")   # cần minh chứng được duyệt
+    survey = surveys.for_runner(event.id, runner.id)   # giải bật khảo sát: gửi khảo sát xong mới nhận chứng nhận
+    unlocked = unlocked and (not survey["required"] or survey["done"])
     certificate = (f"/api/events/{event.slug}/certificates/{runner.certificate_token}"
                    if runner.certificate_token and flags["certificate"] and unlocked else None)
     return {"full_name": runner.full_name, "bib": runner.bib, "bib_name": runner.bib_name,
             "distance": runner.distance, "shirt_size": runner.shirt_size, "category": profile.category,
             "photo_at": _time(runner.photo_at), "certificate": certificate,
             "proof": {**proofs.public(proof, medal), "required": proof_required, "max_files": proofs.MAX_FILES},
+            "survey": survey,
             "emergency": emergency.public(emergency.get(event.id, runner.id)),   # thông tin của chính VĐV
             "has_terms": bool(conf.terms), "terms_accepted": terms_accepted(runner, conf),
             "pickup_enabled": flags["racekit"] and features.pickup_ready(event.id, conf),
@@ -650,6 +654,37 @@ def runner_proof_file(index: int, current=Depends(get_runner)):
     except proofs.ProofError as exc:
         raise HTTPException(404, str(exc)) from None
     return FileResponse(path, media_type="image/jpeg")
+
+
+class SurveyRequest(BaseModel):
+    answers: dict = Field(default_factory=dict)
+
+
+@api.get("/events/{slug}/runner/survey")
+def runner_survey(current=Depends(get_runner)):
+    """Bộ câu hỏi khảo sát trước khi nhận chứng nhận (app/surveys.py) và VĐV đã gửi chưa."""
+    event, runner = current
+    require_feature(event, "certificate")
+    state = surveys.for_runner(event.id, runner.id)
+    if not state["required"]:
+        raise HTTPException(404, "Khảo sát chưa mở.")
+    conf = surveys.config(event.id)
+    return {**state, "title": conf["title"], "intro": conf["intro"], "thanks": conf["thanks"],
+            "other": surveys.OTHER, "questions": conf["questions"]}
+
+
+@api.post("/events/{slug}/runner/survey")
+def runner_submit_survey(body: SurveyRequest, current=Depends(get_runner)):
+    """VĐV gửi khảo sát (một lần); gửi xong chứng nhận được mở (nếu không còn chờ duyệt minh chứng)."""
+    event, runner = current
+    require_feature(event, "certificate")
+    try:
+        surveys.submit(event.id, runner.id, body.answers)
+    except surveys.SurveyConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except surveys.SurveyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return runner_json(event, runner)
 
 
 @api.get("/events/{slug}/runner/terms")
@@ -1083,6 +1118,8 @@ def _certificate_file(slug: str, token: str):
     require_feature(event, "certificate")
     if not proofs.can_download(event.id, runner.id):
         raise HTTPException(403, "Chứng nhận chỉ mở sau khi minh chứng hoàn thành của bạn được ban tổ chức duyệt.")
+    if not surveys.can_download(event.id, runner.id):
+        raise HTTPException(403, "Hoàn thành khảo sát ở Không gian Runner để nhận chứng nhận.")
     path = runners.cert_path(event.id, runner.certificate_file)
     if not path.is_file():
         raise HTTPException(404, "Không tìm thấy chứng nhận.")

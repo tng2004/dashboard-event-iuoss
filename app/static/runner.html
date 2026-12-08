@@ -6,8 +6,8 @@
   <title>Vận động viên</title>
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
-  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=17">
-  <script src="/static/runner.js?v=20261206u" defer></script>
+  <link rel="stylesheet" href="/static/hcmiu/portal.css?v=18">
+  <script src="/static/runner.js?v=20261208a" defer></script>
 </head>
 <body class="runner-page">
   <div class="arrive" id="arrive" aria-hidden="true" hidden><i></i><i></i></div>
@@ -184,6 +184,23 @@
           <input type="file" id="proof-input" accept="image/*" multiple hidden>
         </label>
         <p class="hint proof-note" id="proof-note">Chọn cùng lúc tối đa 3 ảnh. Gửi lại sẽ thay toàn bộ ảnh đã gửi.</p>
+      </div>
+
+      <div class="card" id="survey-card" hidden>
+        <p class="sv-kicker">Khảo sát nhận chứng nhận</p>
+        <h2 id="sv-title">Khảo sát</h2>
+        <div id="sv-todo">
+          <div class="hint sv-text" id="sv-intro"></div>
+          <p class="sv-note" id="sv-note"></p>
+          <form id="sv-form" class="sv-form" novalidate>
+            <div id="sv-questions"></div>
+            <button class="primary wide" id="sv-submit">Gửi khảo sát</button>
+          </form>
+        </div>
+        <div id="sv-done" hidden>
+          <p class="done-mark">Bạn đã gửi khảo sát <span id="sv-at"></span></p>
+          <div class="sv-text sv-thanks" id="sv-thanks"></div>
+        </div>
       </div>
 
       <div class="card" id="cert-card">

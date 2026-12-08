@@ -254,6 +254,7 @@ async function render(runner) {
   show("profile");
   $("photo").hidden = !runner.photo_at;
   await Promise.all([
+    renderSurvey(runner),
     renderTerms(runner),
     renderQr(runner),
     runner.photo_at ? loadImage("photo", `${base}/photo`).catch(() => { $("photo").hidden = true; }) : null,
@@ -265,6 +266,7 @@ async function render(runner) {
 function logout() {
   session = "";
   store("runner", "");
+  resetSurvey();
   if (fromLanding) { toLanding(); return; }
   show("login");
 }
@@ -303,7 +305,10 @@ async function start() {
   }
   try {
     await render(await (await api(`${base}/me`)).json());
-  } catch { logout(); }
+  } catch { logout(); return; }
+  // link từ trang chủ (vd. /runner#survey-card): các thẻ chỉ hiện sau khi tải xong nên tự cuộn tới
+  const target = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+  if (target && target.classList.contains("card") && !target.hidden) target.scrollIntoView({ block: "start" });
 }
 
 $("code-save").onclick = () => {
@@ -457,6 +462,241 @@ $("proof-input").onchange = (e) => {
     const runner = await (await api(`${base}/proof`, { method: "POST", body: form })).json();
     await render(runner);
     status("Đã gửi minh chứng. Ban tổ chức sẽ duyệt sớm, kết quả được báo qua email.");
+  });
+};
+
+/* ---------- Khảo sát trước khi nhận chứng nhận (app/surveys.py) ----------
+   Giải bật khảo sát thì VĐV gửi xong mới xem / tải được chứng nhận. Câu hỏi tải một lần (render lại không xoá phần đang
+   điền); bản điền dở giữ trong sessionStorage theo BIB nên chuyển ứng dụng / tải lại trang không mất. Lựa chọn gửi bằng
+   chữ, máy chủ kiểm tra lại toàn bộ. */
+let survey = null;
+let surveyKey = "";
+const svBoxes = new Map();   // mã câu hỏi -> khung câu hỏi
+
+function paragraphs(id, text) {
+  $(id).replaceChildren(...(text || "").split(/\n{2,}/).filter(Boolean).map((p) => pel("p", p)));
+}
+
+function resetSurvey() {
+  survey = null;
+  svBoxes.clear();
+  $("sv-questions").replaceChildren();
+}
+
+async function renderSurvey(runner) {
+  const s = runner.survey || { required: false };
+  const on = s.required && !(runner.features && runner.features.certificate === false);
+  $("survey-card").hidden = !on;
+  if (!on) return;
+  const p = runner.proof || {};
+  const proofWait = p.required && p.status !== "approved" && !p.medal;   // còn chờ minh chứng thì mục đó dẫn trước
+  if (!s.done && !proofWait) {
+    $("nav-photo").lastChild.textContent = "Khảo sát nhận chứng nhận";
+    $("nav-photo").href = "#survey-card";
+    if (!runner.certificate) $("cert-none").textContent = "Chứng nhận sẽ được mở ngay sau khi bạn gửi khảo sát ở trên.";
+  }
+  $("sv-note").textContent = proofWait
+    ? "Câu có dấu * là bắt buộc. Chứng nhận được mở khi bạn đã gửi khảo sát và minh chứng hoàn thành được duyệt."
+    : "Câu có dấu * là bắt buộc. Gửi khảo sát xong, chứng nhận của bạn được mở ngay.";
+  $("sv-todo").hidden = s.done;
+  $("sv-done").hidden = !s.done;
+  surveyKey = `survey-${runner.bib}`;
+  if (!survey) survey = await (await api(`${base}/survey`)).json();
+  $("sv-title").textContent = survey.title;
+  if (s.done) {
+    $("sv-at").textContent = s.submitted_at ? `lúc ${when(s.submitted_at)}.` : "";
+    paragraphs("sv-thanks", survey.thanks);
+    return;
+  }
+  paragraphs("sv-intro", survey.intro);
+  if (!svBoxes.size) buildSurvey();
+}
+
+function buildSurvey() {
+  const list = $("sv-questions");
+  survey.questions.forEach((q, i) => {
+    const box = document.createElement("fieldset");
+    box.className = `sv-q sv-${q.type}`;
+    const legend = document.createElement("legend");
+    legend.append(pel("span", `Câu ${i + 1}`), pel("b", q.text));
+    if (q.required) {
+      const star = pel("i", "*");
+      star.title = "Bắt buộc";
+      legend.append(star);
+    }
+    box.append(legend);
+    if (q.type === "grid") buildGrid(box, q);
+    else if (q.type === "text") {
+      const input = document.createElement(q.long === false ? "input" : "textarea");
+      input.name = q.id;
+      input.maxLength = 2000;
+      input.className = q.long === false ? "block sv-line" : "sv-textarea";
+      if (q.long !== false) input.rows = 4;
+      input.placeholder = "Nhập ý kiến của bạn…";
+      input.setAttribute("aria-label", q.text);
+      box.append(input);
+    } else buildChoices(box, q);
+    const err = pel("p");
+    err.className = "sv-err";
+    err.hidden = true;
+    box.append(err);
+    svBoxes.set(q.id, box);
+    list.append(box);
+  });
+  restoreDraft();
+}
+
+/* Lưới chấm điểm: mỗi tiêu chí một hàng nút 1..N (radio thật, chỉ đổi giao diện). */
+function buildGrid(box, q) {
+  if (q.low || q.high) {
+    const ends = pel("p");
+    ends.className = "sv-ends";
+    ends.append(pel("span", q.low ? `1 = ${q.low}` : ""), pel("span", q.high ? `${q.points} = ${q.high}` : ""));
+    box.append(ends);
+  }
+  q.rows.forEach((row, r) => {
+    const line = pel("div");
+    line.className = "sv-row";
+    line.setAttribute("role", "radiogroup");
+    line.setAttribute("aria-label", row);
+    const scale = pel("div");
+    scale.className = "sv-scale";
+    scale.style.setProperty("--n", q.points);
+    for (let v = 1; v <= q.points; v++) {
+      const label = pel("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = `${q.id}__${r}`;
+      input.value = String(v);
+      const desc = v === 1 && q.low ? `1 – ${q.low}` : v === q.points && q.high ? `${v} – ${q.high}` : String(v);
+      input.setAttribute("aria-label", desc);
+      label.title = desc;
+      label.append(input, pel("span", String(v)));
+      scale.append(label);
+    }
+    line.append(pel("p", row), scale);
+    box.append(line);
+  });
+}
+
+/* Chọn một / chọn nhiều; mục "Khác" mở thêm ô ghi ý kiến. */
+function buildChoices(box, q) {
+  const multi = q.type === "multi";
+  if (multi) {
+    const hint = pel("p", "Có thể chọn nhiều đáp án.");
+    hint.className = "sv-hint";
+    box.append(hint);
+  }
+  const opts = pel("div");
+  opts.className = "sv-opts";
+  for (const option of [...q.options, ...(q.other ? [survey.other] : [])]) {
+    const label = pel("label");
+    label.className = "sv-opt";
+    const input = document.createElement("input");
+    input.type = multi ? "checkbox" : "radio";
+    input.name = q.id;
+    input.value = option;
+    label.append(input, pel("span", option));
+    opts.append(label);
+  }
+  box.append(opts);
+  if (!q.other) return;
+  const other = document.createElement("input");
+  other.name = `${q.id}__other`;
+  other.maxLength = 300;
+  other.className = "block sv-other";
+  other.placeholder = "Ghi rõ ý kiến của bạn…";
+  other.setAttribute("aria-label", `${survey.other}: ghi rõ ý kiến`);
+  other.hidden = true;
+  box.append(other);
+  box.addEventListener("change", (e) => {
+    const on = [...box.querySelectorAll(`input[name="${q.id}"]`)].some((x) => x.checked && x.value === survey.other);
+    other.hidden = !on;
+    if (on && e.target && e.target.value === survey.other && e.target.checked) other.focus();
+  });
+}
+
+/* Đọc câu trả lời và đánh dấu câu bắt buộc còn thiếu (máy chủ kiểm tra lại y như vậy). */
+function collectSurvey() {
+  const data = new FormData($("sv-form"));
+  const answers = {};
+  let first = null;
+  for (const q of survey.questions) {
+    let problem = "";
+    if (q.type === "grid") {
+      const rows = {};
+      q.rows.forEach((row, r) => { const v = data.get(`${q.id}__${r}`); if (v) rows[row] = Number(v); });
+      const missing = q.rows.length - Object.keys(rows).length;
+      if (q.required && missing) problem = missing === q.rows.length ? "Hãy chấm điểm từng tiêu chí." : `Còn ${missing} tiêu chí chưa chấm điểm.`;
+      if (Object.keys(rows).length) answers[q.id] = { rows };
+    } else if (q.type === "text") {
+      const text = String(data.get(q.id) || "").trim();
+      if (q.required && !text) problem = "Hãy nhập câu trả lời.";
+      if (text) answers[q.id] = { text };
+    } else {
+      const picked = data.getAll(q.id).map(String);
+      const other = String(data.get(`${q.id}__other`) || "").trim();
+      if (q.required && !picked.length) problem = q.type === "multi" ? "Hãy chọn ít nhất một đáp án." : "Hãy chọn một đáp án.";
+      else if (picked.includes(survey.other) && !other) problem = `Hãy ghi rõ ý kiến ở mục “${survey.other}”.`;
+      if (picked.length) answers[q.id] = q.type === "multi" ? { choices: picked, other } : { choice: picked[0], other };
+    }
+    const box = svBoxes.get(q.id);
+    const err = box.querySelector(".sv-err");
+    err.textContent = problem;
+    err.hidden = !problem;
+    box.classList.toggle("missing", Boolean(problem));
+    if (problem && !first) first = box;
+  }
+  return { answers, first };
+}
+
+function saveDraft() {
+  if (!surveyKey) return;
+  store(surveyKey, JSON.stringify([...new FormData($("sv-form"))].filter(([, v]) => v !== "")));
+}
+function restoreDraft() {
+  let entries = [];
+  try { entries = JSON.parse(stored(surveyKey) || "[]"); } catch { return; }
+  for (const [name, value] of Array.isArray(entries) ? entries : []) {
+    for (const input of $("sv-form").querySelectorAll(`[name="${CSS.escape(String(name))}"]`)) {
+      if (input.type === "radio" || input.type === "checkbox") { if (input.value === value) input.checked = true; }
+      else input.value = value;
+    }
+  }
+  for (const box of svBoxes.values()) box.dispatchEvent(new Event("change"));   // mở lại ô "Khác" đã chọn
+}
+$("sv-form").addEventListener("input", saveDraft);
+$("sv-form").addEventListener("change", (e) => {
+  saveDraft();
+  const box = e.target.closest && e.target.closest(".sv-q.missing");
+  if (box) { box.classList.remove("missing"); box.querySelector(".sv-err").hidden = true; }
+});
+
+$("sv-form").onsubmit = (e) => {
+  e.preventDefault();
+  const { answers, first } = collectSurvey();
+  if (first) {
+    status("Còn câu bắt buộc chưa trả lời, vui lòng xem lại phần được đánh dấu.", true);
+    first.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  run(async () => {
+    $("sv-submit").disabled = true;
+    try {
+      const response = await api(`${base}/survey`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }),
+      });
+      const runner = await response.json();
+      store(surveyKey, "");
+      await render(runner);
+      status(runner.certificate ? "Cảm ơn bạn đã gửi khảo sát! Chứng nhận của bạn đã được mở." : "Cảm ơn bạn đã gửi khảo sát!");
+      $(runner.certificate ? "cert-card" : "survey-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+      if (/đã gửi khảo sát/.test(error.message)) await render(await (await api(`${base}/me`)).json());
+      throw error;
+    } finally {
+      $("sv-submit").disabled = false;
+    }
   });
 };
 

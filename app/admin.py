@@ -24,10 +24,10 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import certgen, emergency, features, permissions, runners, vision
+from . import certgen, emergency, features, permissions, runners, surveys, vision
 from .config import settings
 from .db import (DEFAULT_BIB_PATTERN, AdminLog, AdminRole, AdminUser, AdminUserRole, Bib, Event, EventOption, EventSettings,
-                 Face, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy)
+                 Face, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy, RunnerSurvey)
 from .security import hash_code, verify_password
 
 router = APIRouter(prefix="/api/admin")
@@ -784,6 +784,7 @@ def delete_runner(bib: str, event: Event = Depends(admin_event), admin: AdminUse
             (runner.shirt_received_at, "đã nhận Race Kit"), (profile and profile.checked_in_at, "đã check-in"),
             (db.get(RunnerMedal, runner.id), "đã nhận huy chương"), (runner.photo_token, "đã gửi ảnh"),
             (db.get(EventOption, (event.id, f"proof.{runner.id}")), "đã gửi minh chứng hoàn thành"),
+            (db.get(RunnerSurvey, runner.id), "đã làm khảo sát"),
             (runner.certificate_file and not certgen.is_auto(runner.certificate_file), "đã có chứng nhận gán tay")) if done]
         if blocked:
             raise HTTPException(409, f"Không xoá được BIB {runner.bib}: VĐV {', '.join(blocked)}.")
@@ -1356,6 +1357,8 @@ def _review_one(event: Event, admin: AdminUser, bib: str, action: str, reason: s
             has_cert = bool(db.get(Runner, runner_id).certificate_file)
         if action == "approve" and not has_cert:
             notes.append("chưa gửi email vì chưa có chứng nhận")
+        elif action == "approve" and not surveys.can_download(event.id, runner_id):
+            notes.append("chưa gửi email vì VĐV chưa làm khảo sát (làm xong là tải được ở Không gian Runner)")
         elif proofs.notify_async(event.id, runner_id, action == "approve", reason, on_done=done):
             notes.append("đang gửi email")
         else:
@@ -1388,6 +1391,53 @@ def proof_approve_many(body: ProofBulk, event: Event = Depends(admin_event), adm
     return {"approved": done, "skipped": skipped, "counts": _proof_counts(event)}
 
 
+# ---------- Khảo sát trước khi nhận chứng nhận (app/surveys.py): VĐV làm ở Không gian Runner, kết quả xem ở đây ----------
+
+class SurveyConfigBody(BaseModel):
+    config: dict
+
+
+class SurveySettings(BaseModel):
+    required: bool
+
+
+def _survey_state(event: Event) -> dict:
+    conf, saved = surveys.load_config(event.id)
+    return {"required": surveys.required(event.id), "config": conf, "saved": saved, "default": surveys.DEFAULT,
+            "other": surveys.OTHER, "results": surveys.results(event.id)}
+
+
+@router.get("/events/{slug}/survey", dependencies=[Depends(need("certs"))])
+def survey_state(event: Event = Depends(admin_event)):
+    return _survey_state(event)
+
+
+@router.put("/events/{slug}/survey", dependencies=[Depends(need("certs"))])
+def survey_save(body: SurveyConfigBody, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    try:
+        conf = surveys.save_config(event.id, body.config, admin.username)
+    except surveys.SurveyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Sửa bộ câu hỏi khảo sát", f"{event.slug}: {len(conf['questions'])} câu")
+    return _survey_state(event)
+
+
+@router.put("/events/{slug}/survey/settings", dependencies=[Depends(need("certs"))])
+def survey_settings(body: SurveySettings, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    surveys.set_required(event.id, body.required)
+    log_action(admin.username, "Bật khảo sát trước khi nhận chứng nhận" if body.required
+               else "Tắt khảo sát trước khi nhận chứng nhận", event.slug)
+    return _survey_state(event)
+
+
+@router.get("/events/{slug}/survey.csv", dependencies=[Depends(need("certs"))])
+def survey_export(event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    data, count = surveys.export_csv(event.id)
+    log_action(admin.username, "Xuất kết quả khảo sát", f"{event.slug}: {count} dòng")
+    name = f"khao-sat-{event.slug}-{datetime.now():%Y%m%d-%H%M}.csv"
+    return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 CertRunnerFilter = Literal["all", "no_cert", "cert", "unsent", "sent", "no_email"]
 
 
@@ -1408,6 +1458,8 @@ def cert_runners(event: Event = Depends(admin_event), q: str = "", status: CertR
     from . import proofs
     proof_on, proof_of = proofs.required(event.id), proofs.all_for_event(event.id)
     medals = proofs.medal_ids(event.id) if proof_on else set()
+    survey_on = surveys.required(event.id)
+    survey_done = surveys.done_ids(event.id) if survey_on else set()
     items = []
     for r, email in rows:
         email = (email or "").strip()
@@ -1423,6 +1475,7 @@ def cert_runners(event: Event = Depends(admin_event), q: str = "", status: CertR
                           "proof": ("" if not proof_on else "medal" if r.id in medals
                                     and (proof_of.get(r.id) or {}).get("s") != "approved"
                                     else (proof_of.get(r.id) or {}).get("s", "none")),
+                          "survey": "" if not survey_on else "done" if r.id in survey_done else "none",
                           "mail_at": (sent.get(r.id) or {}).get("at")})
     size = 50
     pages = max(1, -(-len(items) // size))

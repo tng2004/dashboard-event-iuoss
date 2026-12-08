@@ -215,20 +215,23 @@ def sent_state(runner: Runner, info: dict | None) -> str:
 # ---------- Gửi ----------
 
 def _locked(event_id: int) -> set[int]:
-    """VĐV chưa được nhận chứng nhận vì giải bắt buộc minh chứng mà minh chứng chưa được duyệt
-    (VĐV đã nhận huy chương ở vạch đích thì không bị khoá)."""
-    from . import proofs
+    """VĐV chưa được nhận chứng nhận: giải bắt buộc minh chứng mà minh chứng chưa được duyệt (VĐV đã nhận huy chương
+    ở vạch đích thì không bị khoá), hoặc giải bắt buộc khảo sát mà VĐV chưa gửi khảo sát (app/surveys.py)."""
+    from . import proofs, surveys
+    locked = surveys.locked_ids(event_id)
     if not proofs.required(event_id):
-        return set()
+        return locked
     with database.SessionLocal() as db:
         ids = db.scalars(select(Runner.id).where(Runner.event_id == event_id)).all()
-    return set(ids) - proofs.unlocked_ids(event_id)
+    return (set(ids) - proofs.unlocked_ids(event_id)) | locked
 
 
 def _prepare(event: Event, runner: Runner, profile: RunnerProfile | None, tpl: dict) -> tuple[str, str, str, tuple | None]:
-    from . import proofs
+    from . import proofs, surveys
     if not proofs.can_download(event.id, runner.id):
         raise RunnerDataError("Minh chứng của VĐV chưa được duyệt")
+    if not surveys.can_download(event.id, runner.id):
+        raise RunnerDataError("VĐV chưa làm khảo sát")
     email = (profile.email if profile else "") or ""
     if not EMAIL_RE.fullmatch(email.strip()):
         raise RunnerDataError("VĐV chưa có email hợp lệ")
@@ -314,7 +317,7 @@ def counts(event_id: int) -> dict:
     for runner, email in rows:
         if not runner.certificate_file:
             continue
-        if runner.id in locked:   # chờ duyệt minh chứng: chưa tính là cần gửi
+        if runner.id in locked:   # chờ duyệt minh chứng / chưa làm khảo sát: chưa tính là cần gửi
             out["locked"] += 1
             continue
         out["with_cert"] += 1

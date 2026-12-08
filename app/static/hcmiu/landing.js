@@ -326,6 +326,16 @@ function showCert(runner) {
     card.onclick = $("c-view").onclick = () => openCertLightbox(runner.certificate);
   }
   const proof = runner.proof || { required: false, status: "none" };
+  const survey = runner.survey || { required: false };
+  $("c-upload").href = "/runner";
+  if (survey.required && !survey.done && (!proof.required || proof.status === "approved" || proof.medal)) {
+    // giải bật khảo sát: làm khảo sát ở Không gian Runner xong là mở chứng nhận
+    $("c-upload").hidden = false;
+    $("c-upload").textContent = "Làm khảo sát nhận chứng nhận";
+    $("c-upload").href = "/runner#survey-card";
+    $("c-state").textContent = "Hoàn thành khảo sát ngắn ở Không gian Runner, chứng nhận của bạn sẽ được mở ngay.";
+    return;
+  }
   if (proof.required) {   // giải cần minh chứng hoàn thành được duyệt mới nhận chứng nhận
     if (proof.medal && proof.status !== "approved") {   // đã nhận huy chương ở vạch đích: không cần minh chứng
       $("c-upload").hidden = true;

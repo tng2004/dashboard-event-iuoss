@@ -123,6 +123,18 @@ class RunnerMedal(Base):
     given_by: Mapped[str] = mapped_column(String(64), default="")
 
 
+class RunnerSurvey(Base):
+    """Khảo sát VĐV làm trước khi nhận chứng nhận (app/surveys.py). Mỗi VĐV một dòng, gửi một lần;
+    `answers`: JSON {mã câu hỏi: câu trả lời}, lựa chọn ghi bằng chữ (sửa bộ câu hỏi không làm lệch câu trả lời cũ)."""
+    __tablename__ = "runner_surveys"
+    __table_args__ = (MYSQL,)
+
+    runner_id: Mapped[int] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    answers: Mapped[str] = mapped_column(Text, default="{}")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class YbCeremonyMatch(Base):
     """Ảnh buổi lễ (sự kiện YB_EVENT) có khuôn mặt khớp ảnh kỷ yếu của một sinh viên (app/yb_match.py).
     Quét lại một MSSV thì xoá các dòng cũ của MSSV đó rồi ghi mới; xoá ảnh buổi lễ thì dòng tự mất (CASCADE)."""
