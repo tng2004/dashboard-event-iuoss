@@ -331,7 +331,7 @@ function showCert(runner) {
   if (survey.required && !survey.done && (!proof.required || proof.status === "approved" || proof.medal)) {
     // giải bật khảo sát: làm khảo sát ở Không gian Runner xong là mở chứng nhận
     $("c-upload").hidden = false;
-    $("c-upload").textContent = "Làm khảo sát nhận chứng nhận";
+    $("c-upload").textContent = "Làm khảo sát";
     $("c-upload").href = "/runner#survey-card";
     $("c-state").textContent = "Hoàn thành khảo sát ngắn ở Không gian Runner, chứng nhận của bạn sẽ được mở ngay.";
     return;

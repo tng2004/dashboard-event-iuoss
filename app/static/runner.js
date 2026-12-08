@@ -491,7 +491,7 @@ async function renderSurvey(runner) {
   const p = runner.proof || {};
   const proofWait = p.required && p.status !== "approved" && !p.medal;   // còn chờ minh chứng thì mục đó dẫn trước
   if (!s.done && !proofWait) {
-    $("nav-photo").lastChild.textContent = "Khảo sát nhận chứng nhận";
+    $("nav-photo").lastChild.textContent = "Khảo sát";
     $("nav-photo").href = "#survey-card";
     if (!runner.certificate) $("cert-none").textContent = "Chứng nhận sẽ được mở ngay sau khi bạn gửi khảo sát ở trên.";
   }
