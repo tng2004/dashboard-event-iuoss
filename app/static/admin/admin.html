@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/admin/admin.css?v=31">
-  <script src="/static/admin/admin.js?v=47" defer></script>
+  <script src="/static/admin/admin.js?v=48" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -350,7 +350,7 @@
           </div>
           <div class="card">
             <div class="card-head"><h3>Nhập ảnh từ Google Drive</h3></div>
-            <p class="muted">Dán link thư mục Drive đã chia sẻ “Bất kỳ ai có đường liên kết”. Ảnh (kể cả thư mục con) được tải về thư mục ảnh gốc, chỉ thêm ảnh mới, không ghi đè ảnh đã có; chạy lại cùng link chỉ tải phần còn thiếu. Ảnh tải về được nhận diện khuôn mặt khi lệnh xử lý ảnh bên dưới đang chạy.</p>
+            <p class="muted">Dán link thư mục Drive đã chia sẻ “Bất kỳ ai có đường liên kết”. Ảnh (kể cả thư mục con) được tải về thư mục ảnh gốc, chỉ thêm ảnh mới, không ghi đè ảnh đã có; chạy lại cùng link chỉ tải phần còn thiếu. Ảnh tải về được nhận diện khuôn mặt khi bộ xử lý ảnh trên máy chủ đang chạy.</p>
             <form id="pd-form" class="row wrap">
               <input id="pd-link" class="grow" type="url" maxlength="500" placeholder="https://drive.google.com/drive/folders/..." required>
               <button type="submit" id="pd-start" class="btn primary">Tải ảnh về</button>
@@ -385,18 +385,9 @@
             <button type="button" id="pg-next" class="btn ghost pf-nav r" aria-label="Ảnh sau">›</button>
             <button type="button" id="pg-close" class="btn ghost pf-close">Đóng ✕</button>
           </div>
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head"><h3>Xử lý ảnh mới</h3></div>
-              <p class="muted">Chép ảnh vào thư mục nguồn, rồi chạy lệnh này trên máy chủ (để cửa sổ chạy, ảnh chép thêm sẽ tự được xử lý):</p>
-              <p class="mono-line"><code id="ph-source"></code></p>
-              <pre class="code"><code id="ph-cmd"></code></pre>
-              <button type="button" id="ph-copy" class="btn ghost sm">Chép lệnh</button>
-            </div>
-            <div class="card">
-              <div class="card-head"><h3>Ảnh lỗi</h3><button type="button" id="ph-retry-copy" class="btn ghost sm">Chép lệnh xử lý lại</button></div>
-              <div class="table-wrap short"><table class="table"><thead><tr><th>File</th><th>Lỗi</th></tr></thead><tbody id="ph-err-body"></tbody></table></div>
-            </div>
+          <div class="card">
+            <div class="card-head"><h3>Ảnh lỗi</h3><button type="button" id="ph-retry-copy" class="btn ghost sm">Chép lệnh xử lý lại</button></div>
+            <div class="table-wrap short"><table class="table"><thead><tr><th>File</th><th>Lỗi</th></tr></thead><tbody id="ph-err-body"></tbody></table></div>
           </div>
         </section>
 

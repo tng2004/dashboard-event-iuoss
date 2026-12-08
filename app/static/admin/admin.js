@@ -738,8 +738,6 @@ async function loadPhotos() {
   $("ph-faces").textContent = n(e.faces);
   $("ph-bibs").textContent = e.bib_enabled ? n(e.bibs) : "tắt";
   $("ph-errors").textContent = n(e.errors);
-  $("ph-source").textContent = e.source_dir;
-  $("ph-cmd").textContent = indexCommand(" --watch");
   const errors = await api(evPath("/errors"));
   $("ph-err-body").replaceChildren(...(errors.length ? errors.map((x) => el("tr", {},
     el("td", { class: "strong wrap", text: x.path }), el("td", { class: "muted wrap", text: x.error })))
@@ -846,7 +844,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") openGallery(pg.index + 1);
 });
 
-$("ph-copy").onclick = () => copy(indexCommand(" --watch"));
 $("ph-retry-copy").onclick = () => copy(indexCommand(" --retry-errors"));
 
 /* ---------- E-certificate theo mẫu ---------- */
