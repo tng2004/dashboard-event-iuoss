@@ -98,13 +98,13 @@ function show(part) {
   $("profile").hidden = part !== "profile";
 }
 
-async function shrink(file) {
+async function shrink(file, maxSide = MAX_SIDE) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();   // trình duyệt tự xoay ảnh theo EXIF
     img.src = url;
     await img.decode();
-    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
@@ -265,6 +265,8 @@ async function render(runner) {
 
 function logout() {
   session = "";
+  $("fs-results").hidden = $("fs-pick").hidden = true;
+  $("grid").replaceChildren();
   store("runner", "");
   resetSurvey();
   if (fromLanding) { toLanding(); return; }
@@ -292,9 +294,11 @@ async function start() {
   document.title = event_.name;
   $("find-link").href = "/?e=" + encodeURIComponent(slug);
   $("find-hint").textContent = event_.photos
-    ? `Đã có ${event_.photos} ảnh. Gửi selfie hoặc nhập số BIB để tìm ảnh có bạn.`
+    ? `Đã có ${event_.photos} ảnh.`
     : "Ảnh sự kiện sẽ được cập nhật sau khi giải diễn ra. Bạn quay lại sau nhé.";
-  $("find-link").hidden = !event_.photos;
+  $("find-link").hidden = !event_.photos || !event_.bib;
+  $("find-hint").hidden = Boolean(event_.photos);
+  $("fs-box").hidden = !event_.photos;
   accessCode = event_.needs_code ? stored("code") : "";
   if (event_.needs_code && !accessCode) { show("code"); return; }
   session = stored("runner");
@@ -811,4 +815,114 @@ $("qr-download").onclick = () => run(async () => {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+
+/* ---------- Tìm ảnh bằng ảnh chân dung (dùng chung API tìm ảnh của sự kiện: /detect rồi /search) ----------
+   Khớp khi cả hai mô hình khuôn mặt (SFace và dlib) cùng đạt ngưỡng của máy chủ. Ảnh selfie không được lưu. */
+const SELFIE_SIDE = 1280;
+const PAGE = 24;
+const fs = { session: "", results: [], shown: 0, current: 0 };
+const eventApi = (p) => `/api/events/${encodeURIComponent(slug)}${p}`;
+
+function syncSelfie() {
+  const on = $("fs-consent").checked;
+  $("fs-input").disabled = !on;
+  $("fs-label").classList.toggle("disabled", !on);
+}
+$("fs-consent").onchange = syncSelfie;
+
+$("fs-input").onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  run(async () => {
+    $("fs-pick").hidden = $("fs-results").hidden = true;
+    status("Đang tìm khuôn mặt trong ảnh…");
+    const form = new FormData();
+    form.append("file", await shrink(file, SELFIE_SIDE), "selfie.jpg");
+    form.append("consent", "true");
+    const data = await (await api(eventApi("/detect"), { method: "POST", body: form })).json();
+    fs.session = data.session;
+    if (!data.faces.length) {
+      status("Không thấy khuôn mặt nào trong ảnh. Hãy chụp nhìn thẳng, đủ sáng, rõ mặt rồi thử lại.", true);
+      return;
+    }
+    if (data.faces.length === 1) { await searchFace(0); return; }
+    status("");
+    $("faces").replaceChildren(...data.faces.map((face) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "face";
+      button.setAttribute("aria-pressed", "false");
+      const img = document.createElement("img");
+      img.src = face.crop;
+      img.alt = `Khuôn mặt ${face.index + 1}`;
+      button.append(img);
+      button.onclick = () => run(async () => {
+        $("faces").querySelectorAll(".face").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+        await searchFace(face.index);
+      });
+      return button;
+    }));
+    $("fs-pick").hidden = false;
+  });
+};
+
+async function searchFace(index) {
+  status("Đang tìm ảnh có bạn…");
+  let data;
+  try {
+    data = await (await api(eventApi("/search"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: fs.session, faces: [index], mode: "any" }),
+    })).json();
+  } catch (error) {
+    if (/hết hạn/.test(error.message)) $("fs-pick").hidden = true;
+    throw error;
+  }
+  fs.results = data.results;
+  fs.shown = 0;
+  $("grid").replaceChildren();
+  $("fs-results").hidden = false;
+  $("fs-count").textContent = fs.results.length
+    ? (data.total > fs.results.length ? `Hiển thị ${fs.results.length}/${data.total} ảnh có bạn.` : `Tìm thấy ${fs.results.length} ảnh có bạn.`)
+    : "Chưa tìm thấy ảnh nào có bạn. Ảnh có thể vẫn đang được cập nhật, hoặc thử một ảnh chân dung rõ hơn.";
+  status("");
+  moreResults();
+  $("fs-results").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function moreResults() {
+  const start = fs.shown;
+  fs.shown = Math.min(fs.results.length, fs.shown + PAGE);
+  $("grid").append(...fs.results.slice(start, fs.shown).map((photo, i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label", `Xem ảnh ${start + i + 1}`);
+    const img = document.createElement("img");
+    img.src = photo.thumb;
+    img.alt = "";
+    img.loading = "lazy";
+    button.append(img);
+    button.onclick = () => openViewer(start + i);
+    return button;
+  }));
+  $("fs-more").hidden = fs.shown >= fs.results.length;
+}
+$("fs-more").onclick = moreResults;
+
+function openViewer(index) {
+  fs.current = (index + fs.results.length) % fs.results.length;
+  $("viewer-img").src = fs.results[fs.current].preview;
+  $("download").href = fs.results[fs.current].download;
+  if (!$("viewer").open) $("viewer").showModal();
+}
+$("prev").onclick = () => openViewer(fs.current - 1);
+$("next").onclick = () => openViewer(fs.current + 1);
+$("close").onclick = () => $("viewer").close();
+$("viewer").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") openViewer(fs.current - 1);
+  if (e.key === "ArrowRight") openViewer(fs.current + 1);
 });

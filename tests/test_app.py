@@ -2153,3 +2153,69 @@ def test_ipv6_loopback_forwarder():
 
     got = asyncio.run(main())
     assert got in (None, b"OK:ping")
+
+
+def test_drive_import(client, monkeypatch):
+    """Nhập ảnh từ Drive: giữ thư mục con, không ghi đè ảnh đã có, chạy lại thì bỏ qua ảnh đã tải."""
+    import json as _json
+    import time as _time
+
+    from app import photo_drive
+    from app.config import settings
+    from app.db import AdminUser
+
+    source = TMP / "drive-src"
+    source.mkdir()
+    add_event("drive-run", source)
+    with database.SessionLocal.begin() as db:
+        db.add(AdminUser(username="drive.boss", full_name="Drive", password_hash=hash_code("mat-khau-dai")))
+    api = "/api/admin"
+    auth = {"X-Admin-Session": client.post(f"{api}/login", json={"username": "drive.boss", "password": "mat-khau-dai"})
+            .json()["session"]}
+    link = "https://drive.google.com/drive/u/1/folders/ROOTfolder1234"
+
+    monkeypatch.setattr(settings, "yb_google_api_key", "")
+    r = client.post(f"{api}/events/drive-run/drive-import", json={"link": link}, headers=auth)
+    assert r.status_code == 400 and "YB_GOOGLE_API_KEY" in r.json()["detail"]
+    monkeypatch.setattr(settings, "yb_google_api_key", "k")
+    assert client.post(f"{api}/events/drive-run/drive-import", json={"link": "https://example.com/khong-phai"},
+                       headers=auth).status_code == 400
+
+    listing = {
+        "ROOTfolder1234": [{"id": "sub1folder99", "name": "Đích", "mimeType": photo_drive.FOLDER},
+                           {"id": "fileA000001", "name": "a.jpg", "mimeType": "image/jpeg", "size": "3"},
+                           {"id": "fileDoc0001", "name": "ghi-chu.txt", "mimeType": "text/plain", "size": "1"}],
+        "sub1folder99": [{"id": "fileB000001", "name": "b:x.JPG", "mimeType": "image/jpeg", "size": "4"}],
+    }
+    content = {"fileA000001": b"AAA", "fileB000001": b"BBBB"}
+
+    def fake_get(url, timeout=60):
+        m = re.search(r"/files/([A-Za-z0-9]+)\?alt=media", url)
+        if m:
+            return content[m.group(1)]
+        parent = re.search(r"%27([A-Za-z0-9]+)%27", url).group(1)
+        return _json.dumps({"files": listing[parent]}).encode()
+
+    monkeypatch.setattr(photo_drive, "_get", fake_get)
+
+    def run_once():
+        job = client.post(f"{api}/events/drive-run/drive-import", json={"link": link}, headers=auth)
+        assert job.status_code == 200, job.text
+        for _ in range(200):
+            job = client.get(f"{api}/events/drive-run/drive-import", headers=auth).json()
+            if job["state"] != "running":
+                return job
+            _time.sleep(0.02)
+        raise AssertionError("việc nhập ảnh không xong")
+
+    dest = source / "drive-ROOTfolder1234"
+    (dest).mkdir()
+    (dest / "a.jpg").write_bytes(b"cu-khac-dung-luong")   # ảnh có sẵn trùng tên: không bị ghi đè
+    job = run_once()
+    assert job["state"] == "done" and job["total"] == 2 and job["new"] == 2 and job["failed"] == 0
+    assert (dest / "a.jpg").read_bytes() == b"cu-khac-dung-luong"
+    assert (dest / "a__fileA00000.jpg").read_bytes() == b"AAA"
+    assert (dest / "Đích" / "b_x.JPG").read_bytes() == b"BBBB"
+    assert not list(dest.rglob(".*.part"))
+    job = run_once()
+    assert job["new"] == 0 and job["skipped"] == 2

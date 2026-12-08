@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/admin/admin.css?v=30">
-  <script src="/static/admin/admin.js?v=45" defer></script>
+  <script src="/static/admin/admin.js?v=46" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -348,6 +348,21 @@
             <div class="stat card"><span>Khuôn mặt</span><b id="ph-faces">0</b></div>
             <div class="stat card"><span>Số BIB đọc được</span><b id="ph-bibs">0</b></div>
             <div class="stat card"><span>Ảnh lỗi</span><b id="ph-errors">0</b></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Nhập ảnh từ Google Drive</h3></div>
+            <p class="muted">Dán link thư mục Drive đã chia sẻ “Bất kỳ ai có đường liên kết”. Ảnh (kể cả thư mục con) được tải về thư mục ảnh gốc, chỉ thêm ảnh mới, không ghi đè ảnh đã có; chạy lại cùng link chỉ tải phần còn thiếu. Ảnh tải về được nhận diện khuôn mặt khi lệnh xử lý ảnh bên dưới đang chạy.</p>
+            <form id="pd-form" class="row wrap">
+              <input id="pd-link" class="grow" type="url" maxlength="500" placeholder="https://drive.google.com/drive/folders/..." required>
+              <button type="submit" id="pd-start" class="btn primary">Tải ảnh về</button>
+              <button type="button" id="pd-cancel" class="btn ghost" hidden>Dừng</button>
+            </form>
+            <div id="pd-job" class="cg-job" hidden>
+              <div class="bar lime"><i id="pd-bar"></i></div>
+              <p id="pd-text"></p>
+              <p class="mono-line"><code id="pd-dest"></code></p>
+              <ul id="pd-errors" class="cg-errors"></ul>
+            </div>
           </div>
           <div class="grid-2">
             <div class="card">

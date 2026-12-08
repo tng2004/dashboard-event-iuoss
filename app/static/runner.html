@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#12103f">
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/hcmiu/portal.css?v=19">
-  <script src="/static/runner.js?v=20261208c" defer></script>
+  <script src="/static/runner.js?v=20261208d" defer></script>
 </head>
 <body class="runner-page">
   <div class="arrive" id="arrive" aria-hidden="true" hidden><i></i><i></i></div>
@@ -218,7 +218,25 @@
       <div class="card" id="find-card">
         <h2>Ảnh sự kiện</h2>
         <p class="hint" id="find-hint"></p>
-        <a id="find-link" class="button">Tìm ảnh của bạn</a>
+        <div id="fs-box" hidden>
+          <p class="hint">Gửi 1 ảnh chân dung rõ mặt (nhìn thẳng, không đeo kính râm, không che mặt). Hệ thống so khuôn mặt với
+            mọi ảnh của giải và hiện những ảnh có bạn. Ảnh selfie chỉ dùng để tìm, không được lưu lại.</p>
+          <label class="check"><input type="checkbox" id="fs-consent">
+            <span>Tôi đồng ý cho hệ thống xử lý ảnh khuôn mặt của tôi để tìm ảnh.</span></label>
+          <label class="button primary disabled" id="fs-label">Chọn ảnh chân dung
+            <input type="file" id="fs-input" accept="image/*" disabled hidden>
+          </label>
+          <div id="fs-pick" hidden>
+            <p class="hint">Ảnh có nhiều khuôn mặt, chạm vào khuôn mặt của bạn:</p>
+            <div id="faces"></div>
+          </div>
+          <div id="fs-results" hidden>
+            <p class="hint" id="fs-count"></p>
+            <div id="grid"></div>
+            <button type="button" id="fs-more" class="wide" hidden>Xem thêm</button>
+          </div>
+        </div>
+        <a id="find-link" class="button">Tìm theo số BIB</a>
       </div>
 
       <button type="button" id="logout" class="wide">Đăng xuất</button>
@@ -226,6 +244,16 @@
 
     <p id="status" role="status" aria-live="polite"></p>
   </main>
+
+  <dialog id="viewer">
+    <img id="viewer-img" alt="Ảnh sự kiện">
+    <div class="row">
+      <button type="button" id="prev" aria-label="Ảnh trước">‹</button>
+      <a id="download" class="button primary" download>Tải ảnh về</a>
+      <button type="button" id="next" aria-label="Ảnh sau">›</button>
+      <button type="button" id="close">Đóng</button>
+    </div>
+  </dialog>
 
   <div class="cert-lb" id="cert-lb" hidden role="dialog" aria-modal="true" aria-label="Chứng nhận của bạn">
     <img id="cert-lb-img" alt="Chứng nhận hoàn thành của bạn">

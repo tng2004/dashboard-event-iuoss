@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     yb_google_api_key: str = ""                 # nhập ảnh từ thư mục Google Drive công khai
     yb_max_upload_mb: int = 1024                # tổng dung lượng 1 lần tải lên (zip lớn)
     yb_max_photo_mb: int = 40                   # mỗi ảnh
+    drive_max_photo_mb: int = 60                # mỗi ảnh khi nhập ảnh giải chạy từ Google Drive (dashboard > Ảnh)
 
     @property
     def yb_database_url(self):

@@ -744,10 +744,57 @@ async function loadPhotos() {
   $("ph-err-body").replaceChildren(...(errors.length ? errors.map((x) => el("tr", {},
     el("td", { class: "strong wrap", text: x.path }), el("td", { class: "muted wrap", text: x.error })))
     : [el("tr", {}, el("td", { class: "empty-row", colspan: 2, text: "Không có ảnh lỗi." }))]));
+  pollDrive();
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("Đã chép lệnh."); } catch { toast("Trình duyệt không cho chép, hãy bôi đen và chép tay.", true); }
 }
+/* Nhập ảnh từ Google Drive (app/photo_drive.py): việc nền trên máy chủ, trang hỏi tiến độ mỗi 2 giây khi đang chạy. */
+let pdTimer = 0;
+let pdWatched = 0;   // việc đang theo dõi: xong thì nạp lại số liệu ảnh một lần
+function renderDriveJob(job) {
+  const running = job.state === "running";
+  const mine = job.state !== "idle" && job.slug === slug;
+  $("pd-job").hidden = !mine && !running;
+  $("pd-start").disabled = running;
+  $("pd-cancel").hidden = !(running && mine);
+  if (running && !mine) {
+    $("pd-text").textContent = `Máy chủ đang tải ảnh Drive cho sự kiện ${job.slug}, hãy chờ xong.`;
+    setBar("pd-bar", 0, 1);
+    $("pd-dest").textContent = "";
+    $("pd-errors").replaceChildren();
+    return running;
+  }
+  if (!mine) return running;
+  setBar("pd-bar", job.done, job.total || 1);
+  const counts = job.total ? ` · ${n(job.done)}/${n(job.total)} · mới ${n(job.new)}, đã có ${n(job.skipped)}, lỗi ${n(job.failed)}` : "";
+  const end = { done: "Xong.", cancelled: "Đã dừng.", error: "Lỗi." }[job.state] || "";
+  $("pd-text").textContent = `${end ? end + " " : ""}${job.note}${counts}`;
+  $("pd-dest").textContent = job.dest;
+  $("pd-errors").replaceChildren(...job.errors.map((t) => el("li", { text: t })));
+  return running;
+}
+async function pollDrive() {
+  clearTimeout(pdTimer);
+  let job;
+  try { job = await api(evPath("/drive-import")); } catch { return; }
+  const running = renderDriveJob(job);
+  if (running) pdWatched = job.started;
+  if (running && !document.querySelector('[data-page="photos"]').hidden) pdTimer = setTimeout(pollDrive, 2000);
+  else if (!running && pdWatched && pdWatched === job.started) { pdWatched = 0; loadPhotos().catch(() => {}); }
+}
+$("pd-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    renderDriveJob(await api(evPath("/drive-import"), { json: { link: $("pd-link").value.trim() } }));
+    toast("Đã bắt đầu tải ảnh từ Drive.");
+    pollDrive();
+  } catch (err) { toast(err.message, true); }
+};
+$("pd-cancel").onclick = async () => {
+  try { await api(evPath("/drive-import/cancel"), { method: "POST" }); toast("Đang dừng…"); } catch (err) { toast(err.message, true); }
+};
+
 $("ph-copy").onclick = () => copy(indexCommand(" --watch"));
 $("ph-retry-copy").onclick = () => copy(indexCommand(" --retry-errors"));
 

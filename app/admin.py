@@ -24,7 +24,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as database
-from . import certgen, emergency, features, permissions, runners, surveys, vision
+from . import certgen, emergency, features, permissions, photo_drive, runners, surveys, vision
 from .config import settings
 from .db import (DEFAULT_BIB_PATTERN, AdminLog, AdminRole, AdminUser, AdminUserRole, Bib, Event, EventOption, EventSettings,
                  Face, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy, RunnerSurvey)
@@ -418,6 +418,31 @@ def photo_errors(event: Event = Depends(admin_event)):
                           .where(Photo.event_id == event.id, Photo.status == "error")
                           .order_by(Photo.rel_path).limit(300)).all()
     return [{"path": p, "error": e or "", "at": _time(t)} for p, e, t in rows]
+
+
+class DriveImport(BaseModel):
+    link: str = Field(min_length=10, max_length=500)
+
+
+@router.post("/events/{slug}/drive-import", dependencies=[Depends(need("certs"))])
+def drive_import(body: DriveImport, event: Event = Depends(admin_event), admin: AdminUser = Depends(get_admin)):
+    """Tải ảnh từ thư mục Google Drive công khai vào thư mục ảnh gốc (chạy nền, app/photo_drive.py)."""
+    try:
+        job = photo_drive.start(event.id, event.slug, event.source_dir, body.link, admin.username)
+    except photo_drive.DriveError as exc:
+        raise HTTPException(400, str(exc)) from None
+    log_action(admin.username, "Bắt đầu nhập ảnh từ Google Drive", f"{event.slug}: {job['folder']}")
+    return job
+
+
+@router.get("/events/{slug}/drive-import", dependencies=[Depends(need("certs"))])
+def drive_import_status(event: Event = Depends(admin_event)):
+    return photo_drive.status()
+
+
+@router.post("/events/{slug}/drive-import/cancel", dependencies=[Depends(need("certs"))])
+def drive_import_cancel(event: Event = Depends(admin_event)):
+    return {"cancelled": photo_drive.cancel()}
 
 
 # ---------- Vận động viên ----------
