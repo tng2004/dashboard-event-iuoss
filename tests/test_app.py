@@ -2270,6 +2270,7 @@ def test_photo_gallery(client):
     assert data["total"] == 2 and [x["path"] for x in data["items"]] == ["drive-x/b.jpg", "drive-x/Đích/a_100%.jpg"]
     first = data["items"][1]
     assert first["faces"] == 2 and first["bibs"] == ["1234"]
+    assert first["runners"] == [{"bib": "1234", "name": "", "bib_name": "", "distance": ""}]   # BIB chưa đăng ký
     assert first["thumb"] == f"/media/{event_id}/{'g' * 31}a_t.jpg"
     assert client.get(api, params={"faces": "yes"}, headers=auth).json()["total"] == 1
     assert client.get(api, params={"faces": "no"}, headers=auth).json()["items"][0]["path"] == "drive-x/b.jpg"

@@ -307,7 +307,12 @@ def hub(request: Request, admin: AdminUser = Depends(get_admin)):
                         "mailed": sum(b["mailed"] for b in batches), "public": sum(1 for b in batches if b["is_public"]),
                         "latest": [{"name": b["name"], "recipients": b["recipients"], "made": b["made"]}
                                    for b in batches[:3]]}
+    admissions = None
+    from . import ts_admin
+    if ts_admin.enabled() and have & {"ts.view", "admins"}:
+        admissions = ts_admin.hub_summary()
     return {"me": admin_json(admin), "events": stats, "yearbook": yearbook, "certificates": certificates,
+            "admissions": admissions,
             "public_url": settings.public_url.rstrip("/") or None,
             "hosts": {"admin": settings.admin_host or None, "hub": settings.hub_host or None}}
 
@@ -444,15 +449,24 @@ def photo_gallery(event: Event = Depends(admin_event), offset: int = Query(0, ge
                           .outerjoin(face_count, face_count.c.photo_id == Photo.id).where(*where)
                           .order_by(Photo.id.desc()).offset(offset).limit(limit)).all()
         bibs: dict[int, list[str]] = {}
+        people: dict[str, dict] = {}   # VĐV của các số BIB (họ tên, tên trên BIB, cự ly) để hiện khi xem ảnh
         if rows:
             for pid, number in db.execute(select(Bib.photo_id, Bib.number)
                                           .where(Bib.photo_id.in_([r[0] for r in rows]))):
                 bibs.setdefault(pid, []).append(number)
+            numbers = {n for ns in bibs.values() for n in ns}
+            if numbers:
+                for r in db.scalars(select(Runner).where(Runner.event_id == event.id, Runner.bib.in_(numbers))):
+                    people[r.bib] = {"name": r.full_name, "bib_name": r.bib_name or "", "distance": r.distance or ""}
     media = f"/media/{event.id}"
-    return {"total": total, "items": [
-        {"path": path, "thumb": f"{media}/{token}_t.jpg", "preview": f"{media}/{token}_p.jpg",
-         "faces": n or 0, "bibs": sorted(set(bibs.get(pid, []))), "at": _time(at)}
-        for pid, path, token, at, n in rows]}
+    items = []
+    for pid, path, token, at, n in rows:
+        numbers = sorted(set(bibs.get(pid, [])))
+        items.append({"path": path, "thumb": f"{media}/{token}_t.jpg", "preview": f"{media}/{token}_p.jpg",
+                      "faces": n or 0, "bibs": numbers, "at": _time(at),
+                      "runners": [{"bib": b, **people.get(b, {"name": "", "bib_name": "", "distance": ""})}
+                                  for b in numbers]})
+    return {"total": total, "items": items}
 
 
 class DriveImport(BaseModel):

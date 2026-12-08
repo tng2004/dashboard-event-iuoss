@@ -826,7 +826,14 @@ function openGallery(index) {
   const x = pg.items[pg.index];
   $("pg-img").src = x.preview;
   $("pg-open").href = x.preview;
-  $("pg-cap").textContent = `${pg.index + 1}/${pg.items.length} · ${pgLabel(x)}`;
+  $("pg-cap").textContent = `${pg.index + 1}/${pg.items.length} · ${x.faces ? `${x.faces} mặt` : "không thấy mặt"}`
+    + (x.bibs.length ? "" : " · không đọc được số BIB");
+  // từng số BIB trong ảnh kèm VĐV; bấm để lọc mọi ảnh có BIB đó
+  $("pg-bibs").hidden = !x.runners.length;
+  $("pg-bibs").replaceChildren(...x.runners.map((r) => el("button", {
+    type: "button", class: "pg-bib", title: `Xem mọi ảnh có BIB ${r.bib}`,
+    onclick: () => { closeGallery(); $("pg-q").value = r.bib; $("pg-faces").value = "all"; loadGallery().catch((err) => toast(err.message, true)); },
+  }, el("b", { text: r.bib }), el("span", { text: [r.name, r.bib_name && r.bib_name !== r.name ? `(${r.bib_name})` : "", r.distance].filter(Boolean).join(" · ") }))));
   $("pg-viewer").hidden = false;
 }
 const closeGallery = () => { $("pg-viewer").hidden = true; };
