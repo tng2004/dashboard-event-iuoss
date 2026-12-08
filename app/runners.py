@@ -104,19 +104,24 @@ def known_bibs(event_id: int) -> set[str]:
 
 def fix_photo_bibs(event_id: int) -> dict:
     """Sửa số BIB đã đọc trong ảnh theo danh sách VĐV hiện tại (chạy lại sau khi nhập/sửa danh sách VĐV).
-    Chỉ đổi cột number của bảng bibs, gộp trùng trong cùng ảnh; không đụng ảnh hay khuôn mặt."""
+    Chỉ đổi bảng bibs (sửa số, gộp trùng trong cùng ảnh, bỏ số không khớp BIB đã đăng ký nào); không đụng ảnh hay
+    khuôn mặt. Chưa có danh sách VĐV thì không bỏ gì."""
     from sqlalchemy import delete
 
     from .db import Bib
     from .vision import snap_bib
     known = known_bibs(event_id)
-    changed = merged = 0
+    changed = merged = dropped = 0
     with database.SessionLocal.begin() as db:
         rows = db.scalars(select(Bib).where(Bib.event_id == event_id).order_by(Bib.photo_id, Bib.confidence.desc())).all()
         seen: set[tuple[int, str]] = set()
         drop = []
         for row in rows:
             fixed = snap_bib(row.number, known)
+            if known and fixed not in known:
+                drop.append(row.id)
+                dropped += 1
+                continue
             if (row.photo_id, fixed) in seen:
                 drop.append(row.id)
                 merged += 1
@@ -127,7 +132,7 @@ def fix_photo_bibs(event_id: int) -> dict:
                 changed += 1
         if drop:
             db.execute(delete(Bib).where(Bib.id.in_(drop)))
-    return {"checked": len(rows), "changed": changed, "merged": merged}
+    return {"checked": len(rows), "changed": changed, "merged": merged, "dropped": dropped}
 
 
 def staff_query(slug: str, token: str) -> str:

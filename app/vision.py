@@ -204,10 +204,14 @@ def snap_bib(number: str, known) -> str:
 
 
 def snap_bibs(found, known) -> list:
-    """snap_bib cho kết quả find_bibs [(số, độ tin cậy)]: gộp trùng sau khi sửa, giữ độ tin cậy cao nhất."""
+    """snap_bib cho kết quả find_bibs [(số, độ tin cậy)]: gộp trùng sau khi sửa, giữ độ tin cậy cao nhất.
+    Có danh sách BIB đã đăng ký thì chỉ giữ số khớp đúng một BIB trong đó (bỏ chữ khác trong ảnh như "2026" và
+    số bị che/đọc thiếu như "1303"), để số BIB gắn với ảnh có độ chính xác cao."""
     merged: dict[str, float] = {}
     for number, score in found:
         number = snap_bib(number, known)
+        if known and number not in known:
+            continue
         merged[number] = max(merged.get(number, 0.0), score)
     return sorted(merged.items(), key=lambda kv: -kv[1])
 

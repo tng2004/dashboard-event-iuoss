@@ -201,7 +201,8 @@ def fix_bibs(args):
     if not event_id:
         sys.exit(f"Không có sự kiện '{args.slug}'.")
     r = fix_photo_bibs(event_id)
-    print(f"Đã kiểm tra {r['checked']} số BIB trong ảnh: sửa {r['changed']}, gộp trùng {r['merged']}.")
+    print(f"Đã kiểm tra {r['checked']} số BIB trong ảnh: sửa {r['changed']}, gộp trùng {r['merged']}, "
+          f"bỏ {r['dropped']} số không khớp VĐV đã đăng ký.")
 
 
 def pickup(args):

@@ -2289,7 +2289,8 @@ def test_snap_bib():
     assert snap_bib("2026", known) == "2026"        # không khớp BIB nào: giữ nguyên
     assert snap_bib("130120", set()) == "130120"
     assert snap_bib("130120", {"I30120", "L30120"}) == "130120"   # hai BIB cùng khớp: không đoán
-    assert snap_bibs([("130120", 0.7), ("I30120", 0.9), ("2026", 0.8)], known) == [("I30120", 0.9), ("2026", 0.8)]
+    assert snap_bibs([("130120", 0.7), ("I30120", 0.9), ("2026", 0.8)], known) == [("I30120", 0.9)]   # bỏ số lạ
+    assert snap_bibs([("2026", 0.8)], set()) == [("2026", 0.8)]   # chưa có danh sách VĐV: giữ nguyên
 
 
 def test_fix_photo_bibs_and_search(client):
@@ -2313,8 +2314,8 @@ def test_fix_photo_bibs_and_search(client):
                     Bib(event_id=ev.id, photo_id=p.id, number="2026", confidence=0.8)])
         event_id = ev.id
     assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1   # gõ nhầm vẫn tìm đúng
-    assert fix_photo_bibs(event_id) == {"checked": 3, "changed": 0, "merged": 1}
+    assert fix_photo_bibs(event_id) == {"checked": 3, "changed": 0, "merged": 1, "dropped": 1}
     with database.SessionLocal() as db:
-        assert sorted(db.scalars(select(Bib.number).where(Bib.event_id == event_id))) == ["2026", "I30120"]
+        assert sorted(db.scalars(select(Bib.number).where(Bib.event_id == event_id))) == ["I30120"]
     assert client.get("/api/events/snap-run/bib/I30120").json()["total"] == 1
     assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1
