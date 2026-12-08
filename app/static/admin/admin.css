@@ -696,5 +696,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
 .pg-bib { display: inline-flex; gap: 8px; align-items: baseline; padding: 7px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.95); color: var(--night); font-size: 13.5px; cursor: pointer; }
 .pg-bib b { font-size: 15px; letter-spacing: .02em; color: var(--indigo); }
 .pg-bib:hover { background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
-#pg-viewer { grid-template-rows: minmax(0, 1fr) auto auto; }
-#pg-viewer img { max-height: calc(100vh - 220px); }
+#pg-viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; align-content: center; justify-items: center; }
+@media (max-width: 640px) { #pg-viewer { padding: 60px 12px 24px; } }
+#pg-viewer img { width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 230px); object-fit: contain; align-self: center; }
