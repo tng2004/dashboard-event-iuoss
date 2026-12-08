@@ -684,3 +684,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
   .sv-crit { grid-column: 1 / -1; }
   .sv-e-scale { grid-template-columns: 1fr; }
 }
+
+/* ---- Thư viện ảnh giải chạy (mục Ảnh) ---- */
+.pg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 12px 0; }
+.pg-tile { display: grid; gap: 4px; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); text-align: left; cursor: zoom-in; }
+.pg-tile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--surface-2); }
+.pg-tile span { display: block; padding: 0 8px 8px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-tile b { color: var(--night); font-weight: 600; }

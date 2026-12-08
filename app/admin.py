@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -418,6 +418,40 @@ def photo_errors(event: Event = Depends(admin_event)):
                           .where(Photo.event_id == event.id, Photo.status == "error")
                           .order_by(Photo.rel_path).limit(300)).all()
     return [{"path": p, "error": e or "", "at": _time(t)} for p, e, t in rows]
+
+
+@router.get("/events/{slug}/photos", dependencies=[Depends(need("certs"))])
+def photo_gallery(event: Event = Depends(admin_event), offset: int = Query(0, ge=0),
+                  limit: int = Query(48, ge=1, le=200), q: str = Query("", max_length=200),
+                  faces: Literal["all", "yes", "no"] = "all"):
+    """Thư viện ảnh đã xử lý của sự kiện (dashboard > Ảnh), mới nhất trước; lọc theo tên file/thư mục, có/không mặt."""
+    face_count = (select(Face.photo_id, func.count().label("n")).where(Face.event_id == event.id)
+                  .group_by(Face.photo_id).subquery())
+    where = [Photo.event_id == event.id, Photo.status == "done"]
+    text = q.strip()
+    if text:
+        escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append(Photo.rel_path.like(f"%{escaped}%", escape="\\"))
+    if faces == "yes":
+        where.append(face_count.c.n > 0)
+    elif faces == "no":
+        where.append(face_count.c.n.is_(None))
+    with database.SessionLocal() as db:
+        total = db.scalar(select(func.count()).select_from(Photo)
+                          .outerjoin(face_count, face_count.c.photo_id == Photo.id).where(*where))
+        rows = db.execute(select(Photo.id, Photo.rel_path, Photo.token, Photo.created_at, face_count.c.n)
+                          .outerjoin(face_count, face_count.c.photo_id == Photo.id).where(*where)
+                          .order_by(Photo.id.desc()).offset(offset).limit(limit)).all()
+        bibs: dict[int, list[str]] = {}
+        if rows:
+            for pid, number in db.execute(select(Bib.photo_id, Bib.number)
+                                          .where(Bib.photo_id.in_([r[0] for r in rows]))):
+                bibs.setdefault(pid, []).append(number)
+    media = f"/media/{event.id}"
+    return {"total": total, "items": [
+        {"path": path, "thumb": f"{media}/{token}_t.jpg", "preview": f"{media}/{token}_p.jpg",
+         "faces": n or 0, "bibs": sorted(set(bibs.get(pid, []))), "at": _time(at)}
+        for pid, path, token, at, n in rows]}
 
 
 class DriveImport(BaseModel):

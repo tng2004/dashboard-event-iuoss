@@ -2219,3 +2219,41 @@ def test_drive_import(client, monkeypatch):
     assert not list(dest.rglob(".*.part"))
     job = run_once()
     assert job["new"] == 0 and job["skipped"] == 2
+
+
+def test_photo_gallery(client):
+    from app.db import AdminUser, Bib
+
+    source = TMP / "gallery-src"
+    source.mkdir()
+    add_event("gallery-run", source)
+    with database.SessionLocal.begin() as db:
+        from sqlalchemy import select
+        ev = db.scalar(select(Event).where(Event.slug == "gallery-run"))
+        db.add(AdminUser(username="gallery.boss", full_name="G", password_hash=hash_code("mat-khau-dai")))
+        a = Photo(event_id=ev.id, rel_path="drive-x/Đích/a_100%.jpg", path_hash="a" * 64, file_size=1, mtime_ns=1,
+                  token="g" * 31 + "a", status="done")
+        b = Photo(event_id=ev.id, rel_path="drive-x/b.jpg", path_hash="b" * 64, file_size=1, mtime_ns=1,
+                  token="g" * 31 + "b", status="done")
+        bad = Photo(event_id=ev.id, rel_path="hong.jpg", path_hash="c" * 64, file_size=1, mtime_ns=1,
+                    token="g" * 31 + "c", status="error")
+        db.add_all([a, b, bad])
+        db.flush()
+        db.add_all([Face(event_id=ev.id, photo_id=a.id, encoding=b"\0" * 1024),
+                    Face(event_id=ev.id, photo_id=a.id, encoding=b"\0" * 1024),
+                    Bib(event_id=ev.id, photo_id=a.id, number="1234", confidence=0.9)])
+        event_id = ev.id
+    api = "/api/admin/events/gallery-run/photos"
+    assert client.get(api).status_code == 401
+    auth = {"X-Admin-Session": client.post("/api/admin/login", json={"username": "gallery.boss", "password": "mat-khau-dai"})
+            .json()["session"]}
+    data = client.get(api, headers=auth).json()
+    assert data["total"] == 2 and [x["path"] for x in data["items"]] == ["drive-x/b.jpg", "drive-x/Đích/a_100%.jpg"]
+    first = data["items"][1]
+    assert first["faces"] == 2 and first["bibs"] == ["1234"]
+    assert first["thumb"] == f"/media/{event_id}/{'g' * 31}a_t.jpg"
+    assert client.get(api, params={"faces": "yes"}, headers=auth).json()["total"] == 1
+    assert client.get(api, params={"faces": "no"}, headers=auth).json()["items"][0]["path"] == "drive-x/b.jpg"
+    assert client.get(api, params={"q": "100%"}, headers=auth).json()["total"] == 1
+    assert client.get(api, params={"q": "_"}, headers=auth).json()["total"] == 1   # "_" không phải ký tự đại diện
+    assert client.get(api, params={"limit": 1, "offset": 1}, headers=auth).json()["items"][0]["faces"] == 2

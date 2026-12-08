@@ -7,8 +7,8 @@
   <title>Dashboard HCMIU Run Data</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=30">
-  <script src="/static/admin/admin.js?v=46" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=31">
+  <script src="/static/admin/admin.js?v=47" defer></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -363,6 +363,28 @@
               <p class="mono-line"><code id="pd-dest"></code></p>
               <ul id="pd-errors" class="cg-errors"></ul>
             </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Thư viện ảnh</h3><span class="muted" id="pg-count"></span></div>
+            <form id="pg-form" class="row wrap">
+              <input id="pg-q" class="grow" maxlength="200" placeholder="Lọc theo tên file hoặc thư mục" autocomplete="off">
+              <select id="pg-faces" aria-label="Lọc theo khuôn mặt">
+                <option value="all">Tất cả ảnh</option>
+                <option value="yes">Có khuôn mặt</option>
+                <option value="no">Không thấy khuôn mặt</option>
+              </select>
+              <button class="btn ghost">Lọc</button>
+            </form>
+            <div id="pg-grid" class="pg-grid"></div>
+            <p id="pg-empty" class="muted" hidden>Chưa có ảnh nào đã xử lý.</p>
+            <button type="button" id="pg-more" class="btn ghost" hidden>Xem thêm</button>
+          </div>
+          <div id="pg-viewer" class="pf-viewer cv-viewer" hidden role="dialog" aria-modal="true" aria-label="Xem ảnh">
+            <img id="pg-img" alt="">
+            <div class="cv-bar"><span id="pg-cap"></span><a id="pg-open" class="btn ghost sm" target="_blank" rel="noopener">Mở ảnh</a></div>
+            <button type="button" id="pg-prev" class="btn ghost pf-nav l" aria-label="Ảnh trước">‹</button>
+            <button type="button" id="pg-next" class="btn ghost pf-nav r" aria-label="Ảnh sau">›</button>
+            <button type="button" id="pg-close" class="btn ghost pf-close">Đóng ✕</button>
           </div>
           <div class="grid-2">
             <div class="card">

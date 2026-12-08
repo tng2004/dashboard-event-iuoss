@@ -745,6 +745,7 @@ async function loadPhotos() {
     el("td", { class: "strong wrap", text: x.path }), el("td", { class: "muted wrap", text: x.error })))
     : [el("tr", {}, el("td", { class: "empty-row", colspan: 2, text: "Không có ảnh lỗi." }))]));
   pollDrive();
+  loadGallery().catch((err) => toast(err.message, true));
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("Đã chép lệnh."); } catch { toast("Trình duyệt không cho chép, hãy bôi đen và chép tay.", true); }
@@ -794,6 +795,56 @@ $("pd-form").onsubmit = async (e) => {
 $("pd-cancel").onclick = async () => {
   try { await api(evPath("/drive-import/cancel"), { method: "POST" }); toast("Đang dừng…"); } catch (err) { toast(err.message, true); }
 };
+
+/* Thư viện ảnh đã xử lý: lưới ảnh thu nhỏ, mới nhất trước, xem lớn lật ← → (ảnh từ /media, token là chìa khoá). */
+const pg = { items: [], total: 0, index: 0, loading: false };
+const pgLabel = (x) => `${x.faces ? `${x.faces} mặt` : "không thấy mặt"}${x.bibs.length ? ` · BIB ${x.bibs.join(", ")}` : ""}`;
+async function loadGallery(more = false) {
+  if (pg.loading) return;
+  pg.loading = true;
+  try {
+    if (!more) { pg.items = []; $("pg-grid").replaceChildren(); }
+    const qs = new URLSearchParams({ offset: pg.items.length, limit: 48, q: $("pg-q").value.trim(), faces: $("pg-faces").value });
+    const data = await api(evPath(`/photos?${qs}`));
+    const start = pg.items.length;
+    pg.items.push(...data.items);
+    pg.total = data.total;
+    $("pg-grid").append(...data.items.map((x, i) => {
+      const img = el("img", { alt: "", loading: "lazy" });
+      img.src = x.thumb;
+      const tile = el("button", { type: "button", class: "pg-tile", title: x.path }, img,
+        el("span", {}, el("b", { text: pgLabel(x) })), el("span", { text: x.path }));
+      tile.onclick = () => openGallery(start + i);
+      return tile;
+    }));
+    $("pg-count").textContent = `${n(pg.items.length)}/${n(pg.total)} ảnh`;
+    $("pg-empty").hidden = pg.total > 0;
+    $("pg-more").hidden = pg.items.length >= pg.total;
+  } finally { pg.loading = false; }
+}
+function openGallery(index) {
+  if (!pg.items.length) return;
+  pg.index = (index + pg.items.length) % pg.items.length;
+  const x = pg.items[pg.index];
+  $("pg-img").src = x.preview;
+  $("pg-open").href = x.preview;
+  $("pg-cap").textContent = `${pg.index + 1}/${pg.items.length} · ${x.path} · ${pgLabel(x)}`;
+  $("pg-viewer").hidden = false;
+}
+const closeGallery = () => { $("pg-viewer").hidden = true; };
+$("pg-form").onsubmit = (e) => { e.preventDefault(); loadGallery().catch((err) => toast(err.message, true)); };
+$("pg-faces").onchange = () => loadGallery().catch((err) => toast(err.message, true));
+$("pg-more").onclick = () => loadGallery(true).catch((err) => toast(err.message, true));
+$("pg-prev").onclick = () => openGallery(pg.index - 1);
+$("pg-next").onclick = () => openGallery(pg.index + 1);
+$("pg-close").onclick = closeGallery;
+$("pg-viewer").onclick = (e) => { if (e.target === $("pg-viewer")) closeGallery(); };
+document.addEventListener("keydown", (e) => {
+  if ($("pg-viewer").hidden) return;
+  if (e.key === "Escape") closeGallery();
+  if (e.key === "ArrowLeft") openGallery(pg.index - 1);
+  if (e.key === "ArrowRight") openGallery(pg.index + 1);
+});
 
 $("ph-copy").onclick = () => copy(indexCommand(" --watch"));
 $("ph-retry-copy").onclick = () => copy(indexCommand(" --retry-errors"));
