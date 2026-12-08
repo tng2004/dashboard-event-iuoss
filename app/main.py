@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import db as database
 from . import (admin, cert_admin, certgen, emergency, face_models, features, loopback6, permissions, proofs, runners, surveys,
-               vision, yb_admin)
+               ts_admin, vision, yb_admin)
 from .config import settings
 from .db import AdminLog, AdminUser, Bib, Event, EventSettings, Photo, Runner, RunnerMedal, RunnerProfile, RunnerProxy
 from .limits import BodyLimit, Busy, Gate, Lanes, RateLimiter, SessionStore, load_sessions, save_sessions
@@ -151,7 +151,8 @@ def create_app() -> FastAPI:
         if path == "/" and admin.is_hub(request):   # dashboard tổng: trang chọn sự kiện
             return FileResponse(STATIC / "hub" / "index.html", headers={"Cache-Control": "no-cache"})
         if settings.admin_host:
-            is_admin_path = path in ("/admin", "/cert-admin") or path.startswith(("/admin/", "/api/admin/"))
+            is_admin_path = (path in ("/admin", "/cert-admin", "/ts-admin")
+                             or path.startswith(("/admin/", "/api/admin/", "/api/ts/")))
             allowed = admin.admin_host_allowed(request)
             if is_admin_path and not allowed:
                 return JSONResponse({"detail": "Not Found"}, status_code=404)
@@ -173,7 +174,7 @@ def create_app() -> FastAPI:
             "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'")
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        elif request.url.path.startswith(("/static/admin/", "/static/certs/")):
+        elif request.url.path.startswith(("/static/admin/", "/static/certs/", "/static/ts/")):
             # trang quản trị đổi thường xuyên: không để Cloudflare/trình duyệt giữ bản cũ hàng giờ
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -197,6 +198,8 @@ def create_app() -> FastAPI:
     app.include_router(yb_admin.router)
     app.include_router(cert_admin.router)
     app.include_router(cert_admin.public)
+    app.include_router(ts_admin.router)
+    app.include_router(ts_admin.zalo)
     app.mount("/media", ImmutableFiles(directory=settings.media_dir), name="media")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     # dashboard Yearbook dùng đường dẫn tài nguyên như khi mở qua server yearbook (/admin/assets, /admin/fonts);
@@ -249,6 +252,11 @@ def create_app() -> FastAPI:
     def cert_lookup_page(slug: str):
         """Trang công khai: người nhận tra cứu chứng nhận bằng email hoặc mã tra cứu."""
         return FileResponse(STATIC / "certs" / "lookup.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/ts-admin")
+    def admissions_admin_page():
+        """Dashboard Tuyển sinh IU (mini game + chatbot), mở từ dashboard tổng."""
+        return FileResponse(STATIC / "ts" / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/yb-admin")
     def yearbook_admin_page():

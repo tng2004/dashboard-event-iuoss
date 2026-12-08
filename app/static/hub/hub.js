@@ -11,7 +11,23 @@ const EN = {
   "Dashboard sự kiện — IU": "Event dashboard — IU",
   "Trường Đại học Quốc tế · ĐHQG-HCM": "International University · VNU-HCM",
   "Dashboard sự kiện": "Event dashboard",
-  "Đăng nhập một lần để quản lý giải chạy, lễ tốt nghiệp và Yearbook.": "Sign in once to manage races, graduation and the Yearbook.",
+  "Đăng nhập một lần để quản lý giải chạy, lễ tốt nghiệp, Yearbook và tuyển sinh.": "Sign in once to manage races, graduation, the Yearbook and admissions.",
+  "Tuyển sinh": "Admissions",
+  "Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh": "Admissions – International University, VNU-HCM",
+  "Mini game chơi game nhận quà · Chatbot Zalo OA": "Play-and-win mini game · Zalo OA chatbot",
+  "Quầy đổi quà mini game": "Mini game prize counter",
+  "Mở quầy đổi quà": "Open prize counter",
+  "Câu hỏi chatbot hôm nay": "Chatbot questions today",
+  "Người chơi": "Players",
+  "{n} hôm nay": "{n} today",
+  "Mã quà đã phát": "Gift codes issued",
+  "Đã nhận tại quầy": "Collected at desk",
+  "Mini game đang chạy": "Mini game is running",
+  "Lỗi kết nối mini game": "Cannot reach the mini game",
+  "Chatbot: đang chạy": "Chatbot: running",
+  "Chatbot: không chạy": "Chatbot: not running",
+  "Chưa đọc được dữ liệu mini game: {error}": "Could not read mini game data: {error}",
+  "Trang game": "Game site",
   "Tên đăng nhập": "Username",
   "Mật khẩu": "Password",
   "Ghi nhớ trên máy này": "Remember me on this device",
@@ -300,6 +316,34 @@ function certCard(c) {
       el("a", { class: "btn primary", href: c.url }, t("Mở dashboard"), icon("arrow", "ico sm"))));
 }
 
+/* Tuyển sinh IU: mini game (server Node riêng) + chatbot Zalo OA, mở /ts-admin (Album chuyển tiếp API của game). */
+function admissionsCard(a) {
+  if (a.redeem_only) return el("article", { class: "card" },
+    el("div", { class: "card-head" },
+      el("span", { class: "badge ts" }, icon("gift")),
+      el("div", {}, el("h3", { text: t("Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh") }), el("p", { text: t("Quầy đổi quà mini game") }))),
+    el("div", { class: "actions" }, el("a", { class: "btn primary", href: a.url }, t("Mở quầy đổi quà"), icon("arrow", "ico sm"))));
+  const stats = a.ok
+    ? [stat("Người chơi", n(a.players), t("{n} hôm nay", { n: n(a.today) })), stat("Mã quà đã phát", n(a.gifts)),
+      stat("Đã nhận tại quầy", n(a.redeemed), a.gifts ? `${pct(a.redeemed, a.gifts)}%` : "")]
+      .concat(a.bot_today != null ? [stat("Câu hỏi chatbot hôm nay", n(a.bot_today))] : [])
+    : [];
+  const tags = [el("span", { class: `tag ${a.ok ? "ok" : "err"}`, text: t(a.ok ? "Mini game đang chạy" : "Lỗi kết nối mini game") })];
+  if (a.bot) tags.push(el("span", { class: `tag ${a.bot.ok ? "ok" : "off"}`, text: t(a.bot.ok ? "Chatbot: đang chạy" : "Chatbot: không chạy") }));
+  return el("article", { class: "card" },
+    el("div", { class: "card-head" },
+      el("span", { class: "badge ts" }, icon("gift")),
+      el("div", {}, el("h3", { text: t("Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh") }),
+        el("p", { text: t("Mini game chơi game nhận quà · Chatbot Zalo OA") }))),
+    el("div", { class: "tags" }, ...tags),
+    stats.length ? el("dl", { class: "stats" }, ...stats) : null,
+    a.ok ? null : el("p", { class: "note", text: t("Chưa đọc được dữ liệu mini game: {error}", { error: a.error }) }),
+    el("div", { class: "actions" },
+      el("a", { class: "btn primary", href: a.url }, t("Mở dashboard"), icon("arrow", "ico sm")),
+      a.public_url ? el("a", { class: "btn ghost", href: a.public_url, target: "_blank", rel: "noopener", title: t("Trang game") },
+        icon("external", "ico sm"), t("Trang")) : null));
+}
+
 async function load() {
   const data = await api("/hub");
   $("login").hidden = true;
@@ -321,6 +365,7 @@ function render(data) {
     ["Giải chạy", runs.map((e) => eventCard(e, data.public_url))],
     ["Lễ tốt nghiệp & Yearbook", data.yearbook ? [yearbookCard(data.yearbook, ceremony)] : []],
     ["Chứng nhận", data.certificates ? [certCard(data.certificates)] : []],
+    ["Tuyển sinh", data.admissions ? [admissionsCard(data.admissions)] : []],
     ["Sự kiện khác", others.map((e) => eventCard(e, data.public_url))],
   ].filter(([, cards]) => cards.length);
   $("cards").replaceChildren(...groups.map(([title, cards]) =>

@@ -311,6 +311,8 @@ def hub(request: Request, admin: AdminUser = Depends(get_admin)):
     from . import ts_admin
     if ts_admin.enabled() and have & {"ts.view", "admins"}:
         admissions = ts_admin.hub_summary()
+    elif ts_admin.enabled() and settings.ts_game_staff_pin and "ts.redeem" in have:
+        admissions = {"url": "/ts-admin#quay", "redeem_only": True, "public_url": None, "bot": None}
     return {"me": admin_json(admin), "events": stats, "yearbook": yearbook, "certificates": certificates,
             "admissions": admissions,
             "public_url": settings.public_url.rstrip("/") or None,

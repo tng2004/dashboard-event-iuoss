@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     yb_max_photo_mb: int = 40                   # mỗi ảnh
     drive_max_photo_mb: int = 60                # mỗi ảnh khi nhập ảnh giải chạy từ Google Drive (dashboard > Ảnh)
 
+    # Tuyển sinh IU (mini game "Chơi game, nhận quà" + chatbot Zalo OA): hai server Node riêng trên máy này.
+    # Dashboard tổng mở /ts-admin, Album chuyển tiếp tới API quản trị của game (kèm ADMIN_PIN của game) sau khi
+    # đã kiểm tra tài khoản + quyền ts.*. TS_GAME_URL trống = tắt thẻ Tuyển sinh.
+    ts_game_url: str = ""          # vd. http://127.0.0.1:4000 (server game, D:\tuyensinhiu-zalo\server)
+    ts_game_admin_pin: str = ""    # = ADMIN_PIN trong .env của game
+    ts_public_url: str = ""        # trang học sinh chơi (vd. https://tuyensinh.iuoss.com), để dẫn link
+    ts_bot_url: str = ""           # vd. http://127.0.0.1:3001 (chatbot, D:\tuyensinhiu-bot); trống = không hiện
+    ts_game_staff_pin: str = ""    # = STAFF_PIN của game: tab "Quầy đổi quà" trên dashboard; trống = tắt tab
+    ts_bot_dir: str = ""           # thư mục chatbot (vd. D:\tuyensinhiu-bot): nhật ký hỏi đáp, sửa tài liệu kb/
+
     @property
     def yb_database_url(self):
         if self.yb_db_url:

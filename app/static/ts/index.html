@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh — Dashboard</title>
+<link rel="icon" href="/static/admin/iu_logo.png">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/ts/ts.css?v=3">
+<script src="/static/ts/ts.js?v=3" defer></script>
+</head>
+<body>
+<section id="boot" class="card">
+  <div class="muted" id="bootMsg">Đang tải...</div>
+  <p><a class="b ghost" href="/">Về dashboard tổng</a></p>
+</section>
+
+<div id="app" class="hide">
+<header>
+  <img src="/static/admin/iu_logo.png" alt="Logo">
+  <h1>Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh <span class="muted">· Chơi game, nhận quà &amp; Chatbot</span></h1>
+  <span class="sp"></span>
+  <span class="pill" id="pSrv">Máy chủ: ...</span>
+  <span class="pill" id="pUp">cập nhật: ...</span>
+  <span class="who" id="who"></span>
+  <a class="b ghost" href="/">Tất cả sự kiện</a>
+  <a class="b ghost hide" id="siteLink" target="_blank" rel="noopener">Trang game</a>
+  <button class="b ghost" id="theme" title="Đổi giao diện sáng/tối">Sáng/Tối</button>
+  <button class="b ghost" id="logout">Đăng xuất</button>
+</header>
+<nav role="tablist" id="tabs">
+  <button role="tab" data-t="over" aria-selected="true" class="needs-view">Tổng quan</button>
+  <button role="tab" data-t="players" class="needs-view">Người chơi</button>
+  <button role="tab" data-t="gifts" class="needs-view">Quà và kho</button>
+  <button role="tab" data-t="quay" class="hide" id="quayTab">Quầy đổi quà</button>
+  <button role="tab" data-t="schools" class="needs-view">Danh sách trường</button>
+  <button role="tab" data-t="test" class="needs-manage needs-view">Công cụ test</button>
+  <button role="tab" data-t="bot" class="hide needs-view" id="botTab">Chatbot Zalo</button>
+  <button role="tab" data-t="server" class="needs-view">Máy chủ</button>
+</nav>
+<main>
+  <section data-p="over">
+    <div class="grid tiles" id="tiles"></div>
+    <div class="grid cols mt">
+      <div class="card span-all"><h2>Người chơi đăng ký trong 24 giờ qua</h2><div class="bars" id="hours"></div><div class="axis"><span id="h0"></span><span id="h1"></span><span id="h2"></span></div></div>
+      <div class="card"><h2>Kho quà (đã phát / còn lại)</h2><div id="prizeBars"></div></div>
+      <div class="card"><h2>Quà theo trò chơi</h2><div id="srcBars"></div></div>
+      <div class="card"><h2>Tỉnh/thành nhiều người chơi nhất</h2><div id="provBars"></div></div>
+      <div class="card"><h2>Trường nhiều người chơi nhất</h2><div id="schBars"></div></div>
+      <div class="card"><h2>Ngành quan tâm</h2><div id="majBars"></div></div>
+    </div>
+  </section>
+
+  <section data-p="players" class="hide">
+    <div class="card">
+      <div class="tools">
+        <input id="pq" type="search" placeholder="Tìm tên, trường, SĐT, tỉnh..." class="grow">
+        <select id="pf"><option value="">Tất cả</option><option value="unverified">Trường chưa xác minh</option><option value="test">Người chơi thử</option></select>
+        <button class="b ghost needs-export" id="pexp">Xuất CSV</button>
+      </div>
+      <div class="muted" id="pcount"></div>
+      <div class="scroll"><table><thead><tr><th>Thời gian</th><th>Họ tên</th><th>Lớp</th><th>Trường</th><th>Tỉnh/thành</th><th>Liên hệ</th><th>Ngành</th><th>Lượt còn</th><th>Quà</th><th>Bắt quà</th></tr></thead><tbody id="pbody"></tbody></table></div>
+      <div class="row mt10"><button class="b ghost" id="pprev">Trước</button><button class="b ghost" id="pnext">Sau</button></div>
+      <div class="msg" id="pMsg"></div>
+    </div>
+  </section>
+
+  <section data-p="gifts" class="hide">
+    <div class="grid cols">
+      <div class="card"><h2>Xác suất và kho quà</h2>
+        <div class="muted mb8">Trọng số càng lớn càng dễ trúng. <b>Tỉ lệ thực tế</b> = trọng số chia tổng trọng số của các quà còn hàng, và tự thay đổi khi một quà hết kho. Đặt trọng số 0 để tắt hẳn một quà. Vòng quay và Hộp quà dùng chung một bảng tỉ lệ. Bắt quà rơi luôn trao quà thật nên bỏ qua "Chúc may mắn". Để trống ô số lượng nghĩa là không giới hạn.</div>
+        <div class="scroll"><table><thead><tr><th>Quà</th><th>Trọng số</th><th>Tỉ lệ (quay / hộp)</th><th>Tỉ lệ (bắt quà)</th><th>Đã phát</th><th>Đã nhận</th><th>Còn lại</th></tr></thead><tbody id="stockBody"></tbody></table></div>
+        <div class="row mt10 needs-manage"><button class="b" id="stockSave">Lưu tất cả</button><button class="b ghost" id="stockReset">Về trọng số mặc định</button></div>
+        <div class="msg" id="stockMsg"></div>
+      </div>
+      <div class="card"><h2>Cài đặt trò Bắt quà rơi</h2>
+        <div class="row"><label>Thời gian (giây) <input id="setSec" type="number" min="10" max="120" class="w90"></label>
+        <label>Số quà cần hứng <input id="setTgt" type="number" min="3" max="100" class="w90"></label>
+        <button class="b needs-manage" id="setSave">Lưu</button></div>
+        <div class="msg" id="setMsg"></div>
+        <div class="muted">Hứng đủ số quà trong thời gian quy định thì nhận 1 phần quà (luôn là quà thật, không có "chúc may mắn"), mỗi người một lần.</div>
+      </div>
+    </div>
+    <div class="card mt"><h2>Danh sách mã quà</h2>
+      <div class="tools"><select id="gf"><option value="">Tất cả</option><option value="open">Chưa nhận</option><option value="done">Đã nhận</option></select></div>
+      <div class="scroll"><table><thead><tr><th>Mã</th><th>Quà</th><th>Trò</th><th>Người chơi</th><th>Phát lúc</th><th>Trạng thái</th></tr></thead><tbody id="gbody"></tbody></table></div>
+    </div>
+  </section>
+
+  <section data-p="quay" class="hide">
+    <div class="grid cols">
+      <div class="card"><h2>Tra mã quà</h2>
+        <div class="muted mb8">Nhập mã trên màn hình điện thoại của học sinh, kiểm tra đúng quà rồi bấm "Xác nhận trao quà". Mỗi mã chỉ nhận được một lần.</div>
+        <form class="row" id="qForm"><input id="qCode" class="grow code-in mono" placeholder="000000" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="6"><button class="b">Tra mã</button></form>
+        <div class="msg" id="qMsg"></div>
+        <div id="qOut" class="hide q-out">
+          <div class="q-gift" id="qGift"></div>
+          <dl class="kv" id="qKv"></dl>
+          <div class="row mt10"><button class="b" id="qRedeem">Xác nhận trao quà</button><button class="b ghost" id="qUndo">Hoàn tác (chưa trao)</button></div>
+        </div>
+      </div>
+      <div class="card"><h2>Vừa trao gần đây</h2>
+        <div class="scroll"><table><thead><tr><th>Mã</th><th>Quà</th><th>Học sinh</th><th>Lúc</th></tr></thead><tbody id="qRecent"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section data-p="schools" class="hide">
+    <div class="grid tiles" id="scTiles"></div>
+    <div class="card mt"><h2>Tìm và quản lý trường</h2>
+      <div class="tools">
+        <input id="scq" type="search" placeholder="Gõ tên trường (không cần dấu)..." class="grow">
+        <select id="scProv"><option value="">Tất cả tỉnh/thành</option></select>
+        <select id="scOnly"><option value="">Mọi trạng thái</option><option value="verified">Đã xác minh</option><option value="unverified">Chưa xác minh</option></select>
+      </div>
+      <div class="muted" id="scCount"></div>
+      <div class="scroll"><table><thead><tr><th>Trường</th><th>Tỉnh/thành</th><th>Tỉnh cũ</th><th>Nguồn</th><th>Trạng thái</th><th></th></tr></thead><tbody id="scBody"></tbody></table></div>
+      <div class="row mt10"><button class="b ghost" id="scPrev">Trước</button><button class="b ghost" id="scNext">Sau</button></div>
+      <div class="msg" id="scMsg"></div>
+    </div>
+    <div class="grid cols mt">
+      <div class="card needs-manage"><h2>Thêm một trường</h2>
+        <div class="grid gap8">
+          <input id="scaName" placeholder="Tên đầy đủ, ví dụ: Trường THPT Lê Hồng Phong">
+          <select id="scaProv"><option value="">Chọn tỉnh/thành</option></select>
+          <label><input type="checkbox" id="scaVer" checked> Đánh dấu đã xác minh</label>
+          <div class="row"><button class="b" id="scaGo">Thêm trường</button></div>
+          <div class="msg" id="scaMsg"></div>
+        </div>
+      </div>
+      <div class="card needs-manage"><h2>Nhập danh sách từ file CSV</h2>
+        <div class="muted mb8">File UTF-8, dòng đầu là tiêu đề: <span class="mono">name,province,district,moet_code,verified,source</span>. Tỉnh có thể là tỉnh mới (34) hoặc tỉnh cũ (63), hệ thống tự quy về tỉnh mới. <span class="mono">verified=1</span> nếu lấy từ nguồn chính thức. Trường trùng (cùng tỉnh, cùng tên) sẽ được bỏ qua; bản có <span class="mono">verified=1</span> sẽ nâng cấp bản chưa xác minh.</div>
+        <div class="row"><input id="scFile" type="file" accept=".csv,text/csv"><button class="b" id="scImp">Nhập</button></div>
+        <div class="msg" id="scImpMsg"></div>
+      </div>
+      <div class="card span-all needs-manage"><h2>Trường học sinh tự nhập (chưa có trong danh sách)</h2>
+        <div class="muted mb8">Bấm "Thêm vào danh sách" để nhận trường (có thể sửa lại tên cho chuẩn). Trường sẽ được đánh dấu đã xác minh và gắn cho các em đã nhập.</div>
+        <div class="scroll"><table><thead><tr><th>Tên học sinh nhập</th><th>Tỉnh/thành</th><th>Số em</th><th>Tên chuẩn</th><th></th></tr></thead><tbody id="sgBody"></tbody></table></div>
+        <div class="msg" id="sgMsg"></div>
+      </div>
+      <div class="card span-all"><h2>Số trường theo tỉnh/thành</h2><div id="scProvBars"></div></div>
+    </div>
+  </section>
+
+  <section data-p="test" class="hide">
+    <div class="grid cols">
+      <div class="card"><h2>1. Tạo người chơi thử</h2>
+        <div class="muted mb8">Tạo tài khoản thử đã đăng ký sẵn để chơi ngay, không phải điền form. Dữ liệu thử không tính vào xuất CSV.</div>
+        <button class="b" id="tpNew">Tạo người chơi thử</button>
+        <div class="msg" id="tpMsg"></div>
+        <div id="tpOut" class="hide"><div class="row"><input id="tpLink" readonly class="grow"><button class="b ghost" id="tpCopy">Sao chép</button><a class="b" id="tpOpen" target="_blank" rel="noopener">Mở trò chơi</a></div></div>
+      </div>
+      <div class="card"><h2>2. Cấp lượt / đặt lại cho người chơi thử</h2>
+        <div class="row"><select id="gtPlayer" class="grow"></select></div>
+        <div class="row mt8"><label>Lượt quay <input id="gtSpins" type="number" min="0" max="50" value="5" class="w70"></label><label>Lượt hộp quà <input id="gtBoxes" type="number" min="0" max="50" value="5" class="w70"></label>
+        <label><input type="checkbox" id="gtCatch"> Cho chơi lại trò Bắt quà (lấy thêm quà)</label></div>
+        <div class="row mt8"><button class="b" id="gtGo">Cấp</button></div>
+        <div class="msg" id="gtMsg"></div>
+      </div>
+      <div class="card"><h2>3. Dọn dữ liệu thử</h2>
+        <div class="muted mb8">Xóa mọi người chơi thử và mã quà của họ, đồng thời trả lại số lượng quà vào kho. Người chơi thật không bị ảnh hưởng.</div>
+        <button class="b danger" id="clean">Xóa dữ liệu thử</button>
+        <div class="msg" id="cleanMsg"></div>
+      </div>
+      <div class="card"><h2>Gợi ý kịch bản test</h2>
+        <ol>
+          <li>Tạo người chơi thử, mở trò chơi trên điện thoại.</li>
+          <li>Chơi Vòng quay, Hộp quà, Quiz, Bắt quà rơi.</li>
+          <li>Mở <a id="quayLink" target="_blank" rel="noopener">trang quầy phát quà (/quay)</a>, nhập mã quà để kiểm tra nhận quà.</li>
+          <li>Quay lại tab Tổng quan và Máy chủ để xem số liệu và lỗi.</li>
+          <li>Xong thì bấm "Xóa dữ liệu thử".</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section data-p="bot" class="hide">
+    <div class="grid cols">
+      <div class="card"><h2>Chatbot tư vấn trên Zalo OA</h2><dl class="kv" id="botKv"></dl></div>
+      <div class="card"><h2>Ghi chú</h2>
+        <ul>
+          <li>Chatbot chạy riêng (thư mục <span class="mono">D:\tuyensinhiu-bot</span>). Webhook Zalo đi qua server game (<span class="mono">/zalo/webhook</span>) rồi chuyển sang chatbot.</li>
+          <li>Không có AI (chưa đặt <span class="mono">ANTHROPIC_API_KEY</span>) thì bot chỉ trích đoạn tài liệu khớp nhất.</li>
+          <li>Chỉ tài liệu <span class="mono">trang_thai: san-sang</span> được dùng. Câu hỏi bot không trả lời được sẽ được chuyển cho cán bộ tư vấn.</li>
+          <li>Nhật ký đã ẩn danh: người hỏi là mã băm, tên/lớp/trường của học sinh thay bằng [TEN], [LOP], [TRUONG].</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card mt"><h2>Kết nối Zalo OA (webhook)</h2>
+      <dl class="kv" id="zKv"></dl>
+      <div class="muted mt10">Điền vào <b>developers.zalo.me</b> → app của OA → <b>Webhook</b>: URL bên dưới, bật sự kiện <span class="mono">user_send_text</span>, <span class="mono">follow</span> (và gửi ảnh/sticker nếu muốn); <b>Official Account → Thiết lập chung</b>: Callback URL bên dưới. Sau đó bấm "Kết nối Zalo OA" và đăng nhập bằng tài khoản Zalo quản trị OA để cấp quyền gửi tin.</div>
+      <div class="row mt10 needs-manage"><button class="b" id="zConnect">Kết nối Zalo OA</button><span class="muted">Cũng dùng để cấp quyền lại khi token hỏng.</span></div>
+      <div class="msg" id="zMsg"></div>
+    </div>
+    <div id="botFiles" class="hide">
+      <div class="row mt"><label>Khoảng thời gian <select id="bDays"><option value="7">7 ngày</option><option value="14" selected>14 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select></label></div>
+      <div class="grid tiles mt" id="bTiles"></div>
+      <div class="grid cols mt">
+        <div class="card span-all"><h2>Câu hỏi theo ngày</h2><div class="bars" id="bDaysBars"></div><div class="axis"><span id="bd0"></span><span id="bd1"></span><span id="bd2"></span></div></div>
+        <div class="card"><h2>Kết quả xử lý</h2><div id="bReasons"></div></div>
+        <div class="card"><h2>Tài liệu được dùng nhiều nhất</h2><div id="bDocs"></div></div>
+      </div>
+      <div class="card mt"><h2>Nhật ký hỏi đáp</h2>
+        <div class="tools">
+          <select id="lDay"></select>
+          <select id="lOnly"><option value="">Tất cả</option><option value="handoff">Chuyển cán bộ</option><option value="answered">Bot đã trả lời</option><option value="error">Lỗi</option></select>
+          <input id="lq" type="search" placeholder="Tìm trong câu hỏi, câu trả lời..." class="grow">
+        </div>
+        <div class="muted" id="lCount"></div>
+        <div id="lList"></div>
+      </div>
+      <div class="card mt"><h2>Tài liệu tư vấn (kb/)</h2>
+        <div class="muted mb8">Mỗi mục bắt đầu bằng <span class="mono">## </span> là một đoạn để bot tra cứu. Nội dung phải lấy từ văn bản chính thức của Trường, ghi rõ <span class="mono">nam</span> và <span class="mono">nguon</span>; không tự điền điểm chuẩn, học phí, chỉ tiêu, ngày tháng. Điền xong thì đổi <span class="mono">trang_thai</span> thành <span class="mono">san-sang</span>.</div>
+        <div class="scroll"><table><thead><tr><th>File</th><th>Trạng thái</th><th>Năm</th><th>Nguồn</th><th>Số mục</th><th>Cần xem</th><th></th></tr></thead><tbody id="kbBody"></tbody></table></div>
+        <div class="row mt10 needs-manage"><input id="kbNew" placeholder="ten-file-moi.md" class="mono w-file"><button class="b ghost" id="kbNewGo">Tạo tài liệu mới</button></div>
+        <div class="msg" id="kbMsg"></div>
+      </div>
+      <div class="card mt hide" id="kbEd"><h2>Sửa tài liệu: <span class="mono" id="kbPath"></span></h2>
+        <textarea id="kbText" class="kb-text mono" spellcheck="false"></textarea>
+        <div class="row mt10"><button class="b needs-manage" id="kbSave">Lưu</button><button class="b ghost" id="kbClose">Đóng</button><span class="muted" id="kbInfo"></span></div>
+        <div class="msg" id="kbEdMsg"></div>
+      </div>
+    </div>
+  </section>
+
+  <section data-p="server" class="hide">
+    <div class="grid cols">
+      <div class="card"><h2>Tình trạng server mini game</h2><dl class="kv" id="srvKv"></dl></div>
+      <div class="card"><h2>Lỗi máy chủ gần đây</h2><div id="srvErr" class="muted">Chưa có lỗi.</div></div>
+    </div>
+  </section>
+</main>
+</div>
+</body>
+</html>
