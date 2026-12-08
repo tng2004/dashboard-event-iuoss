@@ -32,6 +32,7 @@ Vận động viên:
 .\.venv\Scripts\python.exe manage.py export-photos <slug> --out D:\anh-vdv  # ảnh VĐV đã gửi, tên <BIB>.jpg
 .\.venv\Scripts\python.exe manage.py assign-certs <slug> --dir D:\chung-nhan # file <BIB>.pdf/.jpg/.png
 .\.venv\Scripts\python.exe manage.py set-terms <slug> dieu-khoan.txt       # sửa lại thì VĐV phải xác nhận lại
+.\.venv\Scripts\python.exe manage.py fix-bibs <slug>                       # sửa số BIB đọc sai trong ảnh theo danh sách VĐV (130120 -> I30120); chạy sau khi nhập VĐV
 .\.venv\Scripts\python.exe manage.py pickup <slug> on|off                   # mở/đóng nhận racekit (QR của VĐV + trang /staff)
 .\.venv\Scripts\python.exe manage.py ensure-secret                          # tạo SECRET_KEY (ký mã QR)
 .\.venv\Scripts\python.exe manage.py add-admin <tên> [--name "Họ tên"]      # tạo tài khoản /admin hoặc đặt lại mật khẩu (nhập ẩn)
@@ -92,6 +93,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Mỗi khuôn mặt (khung do YuNet tìm) lưu 1024 byte trong `Face.encoding`: 128 số `float32` SFace (độ dài 1, so bằng cosine với `MATCH_THRESHOLD`) rồi 128 số `float32` dlib của face_recognition (so bằng khoảng cách với `DLIB_TOLERANCE`). Chỉ khớp khi CẢ HAI cùng đạt ngưỡng. Mã khác kích thước hoặc phần SFace không dài 1 thì không bao giờ khớp. Đổi mô hình hay định dạng thì phải chạy `index --reindex`.
 - face_recognition tốn khoảng 210 ms cho mỗi khuôn mặt trên máy này (SFace khoảng 10 ms), và mỗi tiến trình nhận diện tốn khoảng 290 MB RAM.
 - `FaceIndex` phát hiện thay đổi qua số lượng và `id` lớn nhất của `Face`: chỉ thêm hoặc xoá dòng, không sửa `encoding` tại chỗ.
+- BIB đọc bằng OCR được sửa theo danh sách VĐV đã đăng ký (`vision.snap_bib`: thay chữ cái đầu, thêm chữ cái phía trước hoặc bỏ ký tự đầu, chỉ khi đúng một BIB khớp; vd. BIB "I30120" bị đọc "130120"): ở indexer lúc lưu, ở tìm theo BIB (tìm cả số gõ vào lẫn số đã sửa) và `fix-bibs` cho ảnh đã xử lý.
 - Mỗi lần xử lý lại ảnh phải sinh `token` mới, vì `/media` được cache `immutable` một năm.
 - Indexer chỉ xử lý lại khi kích thước hoặc mtime của file đổi; đổi `INDEX_*` hay kích thước ảnh xuất không tự áp dụng cho ảnh đã xử lý (dùng `index --reindex`).
 - File bị xoá khỏi thư mục nguồn thì bản ghi và ảnh thu nhỏ cũng bị xoá. Nếu cả thư mục nguồn biến mất thì dừng, không xoá gì.

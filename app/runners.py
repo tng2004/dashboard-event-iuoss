@@ -96,6 +96,40 @@ def normalize_id_number(text: str) -> str:
     return digits if 6 <= len(digits) <= 20 else ""
 
 
+def known_bibs(event_id: int) -> set[str]:
+    """Các số BIB đã đăng ký của sự kiện (để sửa số BIB OCR đọc sai, vision.snap_bib)."""
+    with database.SessionLocal() as db:
+        return set(db.scalars(select(Runner.bib).where(Runner.event_id == event_id)))
+
+
+def fix_photo_bibs(event_id: int) -> dict:
+    """Sửa số BIB đã đọc trong ảnh theo danh sách VĐV hiện tại (chạy lại sau khi nhập/sửa danh sách VĐV).
+    Chỉ đổi cột number của bảng bibs, gộp trùng trong cùng ảnh; không đụng ảnh hay khuôn mặt."""
+    from sqlalchemy import delete
+
+    from .db import Bib
+    from .vision import snap_bib
+    known = known_bibs(event_id)
+    changed = merged = 0
+    with database.SessionLocal.begin() as db:
+        rows = db.scalars(select(Bib).where(Bib.event_id == event_id).order_by(Bib.photo_id, Bib.confidence.desc())).all()
+        seen: set[tuple[int, str]] = set()
+        drop = []
+        for row in rows:
+            fixed = snap_bib(row.number, known)
+            if (row.photo_id, fixed) in seen:
+                drop.append(row.id)
+                merged += 1
+                continue
+            seen.add((row.photo_id, fixed))
+            if fixed != row.number:
+                row.number = fixed
+                changed += 1
+        if drop:
+            db.execute(delete(Bib).where(Bib.id.in_(drop)))
+    return {"checked": len(rows), "changed": changed, "merged": merged}
+
+
 def staff_query(slug: str, token: str) -> str:
     """Phần đuôi đường dẫn trong mã QR. Sự kiện của trang chủ bỏ ?e= cho mã ngắn, thưa, dễ quét
     (trang quầy tự lấy sự kiện của trang chủ); mã cũ có ?e= vẫn dùng được."""

@@ -2276,3 +2276,45 @@ def test_photo_gallery(client):
     assert client.get(api, params={"q": "100%"}, headers=auth).json()["total"] == 1
     assert client.get(api, params={"q": "_"}, headers=auth).json()["total"] == 1   # "_" không phải ký tự đại diện
     assert client.get(api, params={"limit": 1, "offset": 1}, headers=auth).json()["items"][0]["faces"] == 2
+
+
+def test_snap_bib():
+    from app.vision import snap_bib, snap_bibs
+
+    known = {"I30120", "I60116", "I30432", "I30121"}
+    assert snap_bib("130120", known) == "I30120"    # chữ I đọc thành số 1
+    assert snap_bib("U60116", known) == "I60116"    # đọc nhầm chữ cái đầu
+    assert snap_bib("30432", known) == "I30432"     # mất chữ I
+    assert snap_bib("I30121", known) == "I30121"
+    assert snap_bib("2026", known) == "2026"        # không khớp BIB nào: giữ nguyên
+    assert snap_bib("130120", set()) == "130120"
+    assert snap_bib("130120", {"I30120", "L30120"}) == "130120"   # hai BIB cùng khớp: không đoán
+    assert snap_bibs([("130120", 0.7), ("I30120", 0.9), ("2026", 0.8)], known) == [("I30120", 0.9), ("2026", 0.8)]
+
+
+def test_fix_photo_bibs_and_search(client):
+    from sqlalchemy import select
+
+    from app.db import Bib, Runner
+    from app.runners import fix_photo_bibs
+
+    source = TMP / "snap-src"
+    source.mkdir()
+    add_event("snap-run", source, bib_enabled=True)
+    with database.SessionLocal.begin() as db:
+        ev = db.scalar(select(Event).where(Event.slug == "snap-run"))
+        db.add(Runner(event_id=ev.id, bib="I30120", full_name="A", phone="0900000000"))
+        p = Photo(event_id=ev.id, rel_path="a.jpg", path_hash="s" * 64, file_size=1, mtime_ns=1,
+                  token="s" * 32, status="done")
+        db.add(p)
+        db.flush()
+        db.add_all([Bib(event_id=ev.id, photo_id=p.id, number="130120", confidence=0.7),
+                    Bib(event_id=ev.id, photo_id=p.id, number="I30120", confidence=0.9),
+                    Bib(event_id=ev.id, photo_id=p.id, number="2026", confidence=0.8)])
+        event_id = ev.id
+    assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1   # gõ nhầm vẫn tìm đúng
+    assert fix_photo_bibs(event_id) == {"checked": 3, "changed": 0, "merged": 1}
+    with database.SessionLocal() as db:
+        assert sorted(db.scalars(select(Bib.number).where(Bib.event_id == event_id))) == ["2026", "I30120"]
+    assert client.get("/api/events/snap-run/bib/I30120").json()["total"] == 1
+    assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1

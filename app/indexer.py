@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import delete, select
 
 from . import db as database
-from . import face_models, vision
+from . import face_models, runners, vision
 from .config import settings
 from .db import Bib, Event, Face, Photo
 
@@ -102,6 +102,7 @@ def index_event(slug: str, *, jobs: int = 1, retry_errors: bool = False, reindex
     log.info("%s: %d ảnh cần xử lý", slug, len(todo))
     out_dir = str(settings.media_dir / str(event.id))
     pattern = event.bib_pattern if event.bib_enabled else None
+    known = runners.known_bibs(event.id) if pattern else set()   # sửa BIB đọc sai theo danh sách VĐV
     pool = ProcessPoolExecutor(max_workers=jobs, initializer=lower_priority) if jobs > 1 else None
     try:
         batch = max(1, jobs * 2)
@@ -121,6 +122,7 @@ def index_event(slug: str, *, jobs: int = 1, retry_errors: bool = False, reindex
                 except (vision.BadImage, OSError) as exc:
                     faces, bibs, error = [], [], str(exc)
                     log.warning("Lỗi %s: %s", rel, exc)
+                bibs = vision.snap_bibs(bibs, known)
                 _save(event.id, rel, key, stat, token, old, faces, bibs, error)
                 stats["errors" if error else "new"] += 1
                 stats["faces"] += len(faces)

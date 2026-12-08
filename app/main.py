@@ -469,9 +469,12 @@ def search_bib(number: str, request: Request, event: Event = Depends(get_event))
     number = vision.normalize_bib(number)
     if not re.fullmatch(r"[0-9A-Z]{1,16}", number):
         raise HTTPException(400, "Số BIB không hợp lệ.")
+    # gõ nhầm ký tự đầu (vd. "130120" thay vì "I30120") vẫn tìm đúng BIB đã đăng ký
+    known = features.CACHE.get(("bibs", event.id), lambda: runners.known_bibs(event.id))
+    numbers = {number, vision.snap_bib(number, known)}
     stmt = (select(Photo.token).join(Bib, Bib.photo_id == Photo.id)
-            .where(Bib.event_id == event.id, Bib.number == number, Photo.status == "done")
-            .order_by(Photo.rel_path).limit(settings.max_results))
+            .where(Bib.event_id == event.id, Bib.number.in_(numbers), Photo.status == "done")
+            .group_by(Photo.token, Photo.rel_path).order_by(Photo.rel_path).limit(settings.max_results))
     with database.SessionLocal() as db:
         tokens = db.scalars(stmt).all()
     return {"total": len(tokens), "results": [photo_json(event, t) for t in tokens]}

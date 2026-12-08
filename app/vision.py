@@ -186,6 +186,32 @@ def normalize_bib(text: str) -> str:
     return re.sub(r"[^0-9A-Z]", "", text.upper())
 
 
+_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def snap_bib(number: str, known) -> str:
+    """Sửa số BIB OCR đọc sai ở ký tự đầu theo danh sách BIB đã đăng ký (vd. BIB "I30120": OCR đọc "130120",
+    "U30120" hoặc bỏ mất chữ I thành "30120"). Chỉ sửa khi đúng MỘT BIB đã đăng ký khớp (thay chữ cái đầu,
+    thêm một chữ cái phía trước, hoặc bỏ ký tự đầu); không có danh sách hoặc không chắc thì giữ nguyên."""
+    if not known or not number or number in known:
+        return number
+    rest = number[1:]
+    candidates = {c + rest for c in _LETTERS} | ({c + number for c in _LETTERS} if number.isdigit() else set())
+    if rest:
+        candidates.add(rest)
+    hits = candidates & known
+    return hits.pop() if len(hits) == 1 else number
+
+
+def snap_bibs(found, known) -> list:
+    """snap_bib cho kết quả find_bibs [(số, độ tin cậy)]: gộp trùng sau khi sửa, giữ độ tin cậy cao nhất."""
+    merged: dict[str, float] = {}
+    for number, score in found:
+        number = snap_bib(number, known)
+        merged[number] = max(merged.get(number, 0.0), score)
+    return sorted(merged.items(), key=lambda kv: -kv[1])
+
+
 def find_bibs(img: np.ndarray, pattern: str, min_score: float = 0.6):
     """Đọc số BIB: trả về [(số, độ tin cậy)], không trùng lặp."""
     result, _ = ocr_engine()(img)

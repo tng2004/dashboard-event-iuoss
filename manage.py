@@ -189,6 +189,21 @@ def set_terms(args):
     print("Đã cập nhật điều khoản. VĐV đã xác nhận bản cũ sẽ phải xác nhận lại.")
 
 
+def fix_bibs(args):
+    from sqlalchemy import select
+
+    from app import db
+    from app.runners import fix_photo_bibs
+
+    db.init_db()
+    with db.SessionLocal() as s:
+        event_id = s.scalar(select(db.Event.id).where(db.Event.slug == args.slug))
+    if not event_id:
+        sys.exit(f"Không có sự kiện '{args.slug}'.")
+    r = fix_photo_bibs(event_id)
+    print(f"Đã kiểm tra {r['checked']} số BIB trong ảnh: sửa {r['changed']}, gộp trùng {r['merged']}.")
+
+
 def pickup(args):
     from app import db
     from app.runners import RunnerDataError, set_pickup
@@ -394,6 +409,10 @@ def main():
     p.add_argument("slug")
     p.add_argument("file")
     p.set_defaults(func=set_terms)
+
+    p = sub.add_parser("fix-bibs", help="sửa số BIB đọc sai trong ảnh theo danh sách VĐV (vd. 130120 -> I30120)")
+    p.add_argument("slug")
+    p.set_defaults(func=fix_bibs)
 
     p = sub.add_parser("pickup", help="mở/đóng nhận racekit (mã QR của VĐV, đăng nhập trang quầy)")
     p.add_argument("slug")
