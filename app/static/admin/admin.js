@@ -810,8 +810,8 @@ async function loadGallery(more = false) {
     $("pg-grid").append(...data.items.map((x, i) => {
       const img = el("img", { alt: "", loading: "lazy" });
       img.src = x.thumb;
-      const tile = el("button", { type: "button", class: "pg-tile", title: x.path }, img,
-        el("span", {}, el("b", { text: pgLabel(x) })), el("span", { text: x.path }));
+      const tile = el("button", { type: "button", class: "pg-tile", "aria-label": `Xem ảnh ${start + i + 1}` }, img,
+        el("span", {}, el("b", { text: pgLabel(x) })));
       tile.onclick = () => openGallery(start + i);
       return tile;
     }));
@@ -826,7 +826,7 @@ function openGallery(index) {
   const x = pg.items[pg.index];
   $("pg-img").src = x.preview;
   $("pg-open").href = x.preview;
-  $("pg-cap").textContent = `${pg.index + 1}/${pg.items.length} · ${x.path} · ${pgLabel(x)}`;
+  $("pg-cap").textContent = `${pg.index + 1}/${pg.items.length} · ${pgLabel(x)}`;
   $("pg-viewer").hidden = false;
 }
 const closeGallery = () => { $("pg-viewer").hidden = true; };

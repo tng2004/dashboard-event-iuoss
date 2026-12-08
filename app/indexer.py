@@ -136,6 +136,56 @@ def index_event(slug: str, *, jobs: int = 1, retry_errors: bool = False, reindex
     return stats
 
 
+def read_bibs_file(path: str, bib_pattern: str):
+    """Chỉ đọc lại số BIB của 1 ảnh gốc, giống process_file (chạy được trong tiến trình con)."""
+    img = vision.decode(Path(path).read_bytes())
+    return vision.find_bibs(vision.fit(img, settings.preview_max_side), bib_pattern)
+
+
+def reread_bibs(slug: str, *, jobs: int = 1, progress=None) -> dict:
+    """Đọc lại số BIB của mọi ảnh đã xử lý (sau khi đổi cách đối chiếu BIB): thay các dòng bibs của từng ảnh,
+    không đụng ảnh, khuôn mặt hay token. Ảnh gốc không còn thì bỏ qua."""
+    with database.SessionLocal() as db:
+        event = db.scalar(select(Event).where(Event.slug == slug))
+        if event is None:
+            raise SystemExit(f"Không có sự kiện '{slug}'.")
+        if not event.bib_enabled:
+            raise SystemExit("Sự kiện này không bật đọc số BIB.")
+        photos = db.execute(select(Photo.id, Photo.rel_path).where(Photo.event_id == event.id, Photo.status == "done")
+                            .order_by(Photo.id)).all()
+    known = runners.known_bibs(event.id)
+    root = Path(event.source_dir).resolve()
+    stats = {"photos": 0, "bibs": 0, "missing": 0}
+    pool = ProcessPoolExecutor(max_workers=jobs, initializer=lower_priority) if jobs > 1 else None
+    try:
+        todo = []
+        for pid, rel in photos:
+            path = (root / rel).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                stats["missing"] += 1
+                continue
+            todo.append((pid, str(path)))
+        calls = [(pid, pool.submit(read_bibs_file, path, event.bib_pattern).result if pool
+                  else (lambda p=path: read_bibs_file(p, event.bib_pattern))) for pid, path in todo]
+        for i, (pid, call) in enumerate(calls, 1):
+            try:
+                bibs = vision.snap_bibs(call(), known)
+            except (vision.BadImage, OSError) as exc:
+                log.warning("Lỗi đọc BIB ảnh %s: %s", pid, exc)
+                continue
+            with database.SessionLocal.begin() as db:
+                db.execute(delete(Bib).where(Bib.photo_id == pid))
+                db.add_all(Bib(event_id=event.id, photo_id=pid, number=n, confidence=c) for n, c in bibs)
+            stats["photos"] += 1
+            stats["bibs"] += len(bibs)
+            if progress:
+                progress(i, len(calls))
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
+    return stats
+
+
 def _save(event_id, rel, key, stat, token, old, faces, bibs, error):
     """Ghi 1 ảnh trong 1 transaction: hoặc đủ ảnh + mặt + BIB, hoặc không có gì."""
     with database.SessionLocal.begin() as db:

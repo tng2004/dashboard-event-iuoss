@@ -424,14 +424,15 @@ def photo_errors(event: Event = Depends(admin_event)):
 def photo_gallery(event: Event = Depends(admin_event), offset: int = Query(0, ge=0),
                   limit: int = Query(48, ge=1, le=200), q: str = Query("", max_length=200),
                   faces: Literal["all", "yes", "no"] = "all"):
-    """Thư viện ảnh đã xử lý của sự kiện (dashboard > Ảnh), mới nhất trước; lọc theo tên file/thư mục, có/không mặt."""
+    """Thư viện ảnh đã xử lý của sự kiện (dashboard > Ảnh), mới nhất trước; lọc theo số BIB hoặc tên file, có/không mặt."""
     face_count = (select(Face.photo_id, func.count().label("n")).where(Face.event_id == event.id)
                   .group_by(Face.photo_id).subquery())
     where = [Photo.event_id == event.id, Photo.status == "done"]
     text = q.strip()
     if text:
         escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        where.append(Photo.rel_path.like(f"%{escaped}%", escape="\\"))
+        by_bib = select(Bib.photo_id).where(Bib.event_id == event.id, Bib.number.like(f"%{escaped.upper()}%", escape="\\"))
+        where.append(or_(Photo.rel_path.like(f"%{escaped}%", escape="\\"), Photo.id.in_(by_bib)))
     if faces == "yes":
         where.append(face_count.c.n > 0)
     elif faces == "no":

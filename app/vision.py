@@ -189,10 +189,27 @@ def normalize_bib(text: str) -> str:
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
+def _one_edit(a: str, b: str) -> bool:
+    """a và b khác nhau đúng một ký tự (thay, thêm hoặc bớt một ký tự)."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
 def snap_bib(number: str, known) -> str:
-    """Sửa số BIB OCR đọc sai ở ký tự đầu theo danh sách BIB đã đăng ký (vd. BIB "I30120": OCR đọc "130120",
-    "U30120" hoặc bỏ mất chữ I thành "30120"). Chỉ sửa khi đúng MỘT BIB đã đăng ký khớp (thay chữ cái đầu,
-    thêm một chữ cái phía trước, hoặc bỏ ký tự đầu); không có danh sách hoặc không chắc thì giữ nguyên."""
+    """Đối chiếu số BIB OCR đọc được với danh sách BIB đã đăng ký, cho ra BIB đúng hoặc gần đúng.
+    Lần lượt thử, dừng ở bước đầu tiên khớp ĐÚNG MỘT BIB (nhiều BIB cùng khớp thì không đoán):
+    1. sai/thiếu/thừa ký tự đầu: "130120", "U30120", "30120" -> "I30120" (chữ I hay bị đọc thành số 1);
+    2. BIB bị che phần đầu, chỉ thấy phần đuôi (ít nhất 4 chữ số): "0231" -> "I60231";
+    3. sai một ký tự ở chỗ khác (số dài ít nhất 5 ký tự): "150150" -> "I30150".
+    Không có danh sách hoặc không chắc thì giữ nguyên số đọc được."""
     if not known or not number or number in known:
         return number
     rest = number[1:]
@@ -200,13 +217,21 @@ def snap_bib(number: str, known) -> str:
     if rest:
         candidates.add(rest)
     hits = candidates & known
+    if not hits and number.isdigit() and len(number) >= 4:
+        hits = {k for k in known if k.endswith(number)}
+    if not hits and len(number) >= 5:
+        # chữ cái đầu hay bị đọc thành số (I -> 1): so như thể ký tự đầu là chữ
+        shapes = {number} | ({c + rest for c in _LETTERS} if number[0].isdigit() and len(number) >= 6 else set())
+        hits = {k for k in known if any(_one_edit(x, k) for x in shapes)}
+        if len(hits) != 1:
+            return number
     return hits.pop() if len(hits) == 1 else number
 
 
 def snap_bibs(found, known) -> list:
     """snap_bib cho kết quả find_bibs [(số, độ tin cậy)]: gộp trùng sau khi sửa, giữ độ tin cậy cao nhất.
     Có danh sách BIB đã đăng ký thì chỉ giữ số khớp đúng một BIB trong đó (bỏ chữ khác trong ảnh như "2026" và
-    số bị che/đọc thiếu như "1303"), để số BIB gắn với ảnh có độ chính xác cao."""
+    số đọc thiếu không xác định được như "1303"), để số BIB gắn với ảnh có độ chính xác cao."""
     merged: dict[str, float] = {}
     for number, score in found:
         number = snap_bib(number, known)

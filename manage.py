@@ -205,6 +205,18 @@ def fix_bibs(args):
           f"bỏ {r['dropped']} số không khớp VĐV đã đăng ký.")
 
 
+def reread_bibs(args):
+    from app import db
+    from app.indexer import lower_priority, reread_bibs as run
+
+    db.init_db()
+    lower_priority()
+    stats = run(args.slug, jobs=args.jobs,
+                progress=lambda i, n: print(f"{i}/{n}", flush=True) if i % 20 == 0 or i == n else None)
+    print(f"Đã đọc lại số BIB của {stats['photos']} ảnh: {stats['bibs']} số BIB khớp VĐV đã đăng ký"
+          + (f", {stats['missing']} ảnh không còn file gốc" if stats["missing"] else "") + ".")
+
+
 def pickup(args):
     from app import db
     from app.runners import RunnerDataError, set_pickup
@@ -414,6 +426,11 @@ def main():
     p = sub.add_parser("fix-bibs", help="sửa số BIB đọc sai trong ảnh theo danh sách VĐV (vd. 130120 -> I30120)")
     p.add_argument("slug")
     p.set_defaults(func=fix_bibs)
+
+    p = sub.add_parser("reread-bibs", help="đọc lại số BIB của ảnh đã xử lý (không xử lý lại khuôn mặt)")
+    p.add_argument("slug")
+    p.add_argument("--jobs", type=int, default=1, help="số tiến trình đọc song song")
+    p.set_defaults(func=reread_bibs)
 
     p = sub.add_parser("pickup", help="mở/đóng nhận racekit (mã QR của VĐV, đăng nhập trang quầy)")
     p.add_argument("slug")

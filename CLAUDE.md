@@ -33,6 +33,7 @@ Vận động viên:
 .\.venv\Scripts\python.exe manage.py assign-certs <slug> --dir D:\chung-nhan # file <BIB>.pdf/.jpg/.png
 .\.venv\Scripts\python.exe manage.py set-terms <slug> dieu-khoan.txt       # sửa lại thì VĐV phải xác nhận lại
 .\.venv\Scripts\python.exe manage.py fix-bibs <slug>                       # sửa số BIB đọc sai trong ảnh theo danh sách VĐV (130120 -> I30120); chạy sau khi nhập VĐV
+.\.venv\Scripts\python.exe manage.py reread-bibs <slug> [--jobs N]            # đọc lại số BIB của ảnh đã xử lý (không xử lý lại khuôn mặt)
 .\.venv\Scripts\python.exe manage.py pickup <slug> on|off                   # mở/đóng nhận racekit (QR của VĐV + trang /staff)
 .\.venv\Scripts\python.exe manage.py ensure-secret                          # tạo SECRET_KEY (ký mã QR)
 .\.venv\Scripts\python.exe manage.py add-admin <tên> [--name "Họ tên"]      # tạo tài khoản /admin hoặc đặt lại mật khẩu (nhập ẩn)
@@ -93,7 +94,7 @@ Cài thư viện: `face_recognition` và `rapidocr-onnxruntime` nằm trong `req
 - Mỗi khuôn mặt (khung do YuNet tìm) lưu 1024 byte trong `Face.encoding`: 128 số `float32` SFace (độ dài 1, so bằng cosine với `MATCH_THRESHOLD`) rồi 128 số `float32` dlib của face_recognition (so bằng khoảng cách với `DLIB_TOLERANCE`). Chỉ khớp khi CẢ HAI cùng đạt ngưỡng. Mã khác kích thước hoặc phần SFace không dài 1 thì không bao giờ khớp. Đổi mô hình hay định dạng thì phải chạy `index --reindex`.
 - face_recognition tốn khoảng 210 ms cho mỗi khuôn mặt trên máy này (SFace khoảng 10 ms), và mỗi tiến trình nhận diện tốn khoảng 290 MB RAM.
 - `FaceIndex` phát hiện thay đổi qua số lượng và `id` lớn nhất của `Face`: chỉ thêm hoặc xoá dòng, không sửa `encoding` tại chỗ.
-- BIB đọc bằng OCR được sửa theo danh sách VĐV đã đăng ký (`vision.snap_bib`: thay chữ cái đầu, thêm chữ cái phía trước hoặc bỏ ký tự đầu, chỉ khi đúng một BIB khớp; vd. BIB "I30120" bị đọc "130120"); có danh sách VĐV thì chỉ giữ số khớp BIB đã đăng ký (bỏ chữ lạ trong ảnh như "2026" và số đọc thiếu): ở indexer lúc lưu, ở tìm theo BIB (tìm cả số gõ vào lẫn số đã sửa) và `fix-bibs` cho ảnh đã xử lý.
+- BIB đọc bằng OCR được đối chiếu với danh sách VĐV đã đăng ký (`vision.snap_bib`, chỉ nhận khi khớp đúng một BIB, nhiều BIB cùng khớp thì không đoán): sai/thiếu/thừa ký tự đầu ("130120" -> "I30120", chữ I hay bị đọc thành số 1), BIB bị che phần đầu chỉ thấy đuôi từ 4 chữ số ("0231" -> "I60231"), sai một ký tự ở số từ 5 ký tự ("150150" -> "I30150"). BIB giải HCMIU Run 2026 có dạng I/U + 5 số; có danh sách VĐV thì chỉ giữ số khớp BIB đã đăng ký (bỏ chữ lạ trong ảnh như "2026" và số đọc thiếu): ở indexer lúc lưu, ở tìm theo BIB (tìm cả số gõ vào lẫn số đã sửa), `fix-bibs` (sửa số đã lưu) và `reread-bibs` (đọc lại OCR từ ảnh gốc, cần khi đổi cách đối chiếu vì số đã bỏ không còn trong DB).
 - Mỗi lần xử lý lại ảnh phải sinh `token` mới, vì `/media` được cache `immutable` một năm.
 - Indexer chỉ xử lý lại khi kích thước hoặc mtime của file đổi; đổi `INDEX_*` hay kích thước ảnh xuất không tự áp dụng cho ảnh đã xử lý (dùng `index --reindex`).
 - File bị xoá khỏi thư mục nguồn thì bản ghi và ảnh thu nhỏ cũng bị xoá. Nếu cả thư mục nguồn biến mất thì dừng, không xoá gì.

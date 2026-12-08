@@ -2275,6 +2275,7 @@ def test_photo_gallery(client):
     assert client.get(api, params={"faces": "no"}, headers=auth).json()["items"][0]["path"] == "drive-x/b.jpg"
     assert client.get(api, params={"q": "100%"}, headers=auth).json()["total"] == 1
     assert client.get(api, params={"q": "_"}, headers=auth).json()["total"] == 1   # "_" không phải ký tự đại diện
+    assert client.get(api, params={"q": "1234"}, headers=auth).json()["items"][0]["bibs"] == ["1234"]   # lọc theo BIB
     assert client.get(api, params={"limit": 1, "offset": 1}, headers=auth).json()["items"][0]["faces"] == 2
 
 
@@ -2291,6 +2292,16 @@ def test_snap_bib():
     assert snap_bib("130120", {"I30120", "L30120"}) == "130120"   # hai BIB cùng khớp: không đoán
     assert snap_bibs([("130120", 0.7), ("I30120", 0.9), ("2026", 0.8)], known) == [("I30120", 0.9)]   # bỏ số lạ
     assert snap_bibs([("2026", 0.8)], set()) == [("2026", 0.8)]   # chưa có danh sách VĐV: giữ nguyên
+
+    # BIB bị che phần đầu, chỉ thấy đuôi; sai một ký tự; hai dạng BIB I và U
+    known = {"I30120", "I30121", "I60231", "I30150", "I30250", "U30250", "U30016", "U30026"}
+    assert snap_bib("0231", known) == "I60231"
+    assert snap_bib("0250", known) == "0250"        # đuôi khớp cả I30250 và U30250: không đoán
+    assert snap_bib("231", known) == "231"          # đuôi dưới 4 chữ số: không đoán
+    assert snap_bib("150150", known) == "I30150"    # "I30150" đọc thành "150150"
+    assert snap_bib("I30122", known) == "I30122"    # sai một ký tự nhưng gần cả I30120 lẫn I30121: không đoán
+    assert snap_bib("U3006", known) == "U3006"      # gần nhiều BIB: không đoán
+    assert snap_bib("130250", known) == "130250"    # I hay U đều có: không đoán
 
 
 def test_fix_photo_bibs_and_search(client):
@@ -2319,3 +2330,33 @@ def test_fix_photo_bibs_and_search(client):
         assert sorted(db.scalars(select(Bib.number).where(Bib.event_id == event_id))) == ["I30120"]
     assert client.get("/api/events/snap-run/bib/I30120").json()["total"] == 1
     assert client.get("/api/events/snap-run/bib/130120").json()["total"] == 1
+
+
+def test_reread_bibs(monkeypatch):
+    """Đọc lại số BIB của ảnh đã xử lý: thay dòng bibs theo cách đối chiếu hiện tại, không đụng ảnh/khuôn mặt."""
+    from sqlalchemy import select
+
+    from app import indexer
+    from app.db import Bib, Runner
+
+    source = TMP / "reread-src"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(jpeg(bib_image("0231")))
+    add_event("reread-run", source, bib_enabled=True)
+    with database.SessionLocal.begin() as db:
+        ev = db.scalar(select(Event).where(Event.slug == "reread-run"))
+        db.add(Runner(event_id=ev.id, bib="I60231", full_name="Huy Lê", phone="0900000001"))
+        p = Photo(event_id=ev.id, rel_path="a.jpg", path_hash="r" * 64, file_size=1, mtime_ns=1,
+                  token="r" * 32, status="done")
+        gone = Photo(event_id=ev.id, rel_path="mat.jpg", path_hash="q" * 64, file_size=1, mtime_ns=1,
+                     token="q" * 32, status="done")
+        db.add_all([p, gone])
+        db.flush()
+        db.add(Bib(event_id=ev.id, photo_id=p.id, number="2026", confidence=0.9))
+        db.add(Face(event_id=ev.id, photo_id=p.id, encoding=b"\0" * 1024))
+        event_id, photo_id = ev.id, p.id
+    stats = indexer.reread_bibs("reread-run")
+    assert stats == {"photos": 1, "bibs": 1, "missing": 1}
+    with database.SessionLocal() as db:
+        assert db.scalars(select(Bib.number).where(Bib.photo_id == photo_id)).all() == ["I60231"]
+        assert db.scalar(select(database.func.count()).select_from(Face).where(Face.event_id == event_id)) == 1
