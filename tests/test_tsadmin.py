@@ -331,3 +331,12 @@ def test_zalo_domain_verification_file(client):
     assert r.status_code == 200 and "zalo-platform-site-verification" in r.text
     assert client.get("/zalo_verifierKhongCo123.html").status_code == 404
     assert client.get("/zalo_verifier..%2F..%2Fmain.html").status_code == 404
+
+
+def test_admissions_landing(client, monkeypatch):
+    monkeypatch.setattr(settings, "hub_host", "dash.example.com")
+    r = client.get("/tuyen-sinh", headers={"host": "dash.example.com"})
+    assert r.status_code == 200 and "Tuyển sinh Trường Đại học Quốc tế" in r.text
+    assert "/static/landing/app.js" in r.text and "<script>" not in r.text     # CSP: không script nội tuyến
+    assert client.get("/tuyen-sinh", headers={"host": "run.example.com"}).status_code == 404
+    assert client.get("/static/landing/data.js").status_code == 200

@@ -264,6 +264,13 @@ def create_app() -> FastAPI:
             raise HTTPException(404)
         return FileResponse(file, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/tuyen-sinh")
+    def admissions_landing(request: Request):
+        """Landing page tuyển sinh IU (công khai): chỉ ở dashboard tổng. Số liệu: static/landing/data.js."""
+        if not admin.is_hub(request):
+            raise HTTPException(404)
+        return FileResponse(STATIC / "landing" / "index.html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/ts-admin")
     def admissions_admin_page():
         """Dashboard Tuyển sinh IU (mini game + chatbot), mở từ dashboard tổng."""

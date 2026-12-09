@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuyển sinh Trường Đại học Quốc tế – ĐHQG TP.HCM</title>
+<meta name="description" content="Ngành đào tạo, chỉ tiêu, tổ hợp, điểm chuẩn, học phí, phương thức xét tuyển và công cụ tính điểm xét tuyển của Trường Đại học Quốc tế – ĐHQG TP.HCM.">
+<link rel="stylesheet" href="/static/landing/style.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#">IU <span>Tuyển sinh</span></a>
+    <nav class="nav" aria-label="Mục lục">
+      <a href="#nganh">Ngành học</a>
+      <a href="#lien-ket">Liên kết</a>
+      <a href="#phuong-thuc">Xét tuyển</a>
+      <a href="#tinh-diem">Tính điểm</a>
+      <a href="#hoc-phi">Học phí</a>
+      <a href="#lien-he">Liên hệ</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap hero-in">
+    <p class="eyebrow">Đại học Quốc gia TP. Hồ Chí Minh</p>
+    <h1>Tuyển sinh Trường Đại học Quốc tế</h1>
+    <p class="lead">Toàn bộ chương trình giảng dạy bằng tiếng Anh. 24 ngành do Trường cấp bằng và 14 chương trình liên kết với các đại học Anh, Úc, Mỹ.</p>
+    <div class="cta">
+      <a class="btn primary" href="#tinh-diem">Tính điểm xét tuyển</a>
+      <a class="btn ghost" href="#nganh">Xem ngành và điểm chuẩn</a>
+    </div>
+    <dl class="stats" id="stats"></dl>
+  </div>
+</section>
+
+<section class="notice wrap" aria-label="Lưu ý về số liệu">
+  <p><strong>Số liệu năm 2026.</strong> Đề án tuyển sinh 2027 chưa được Trường công bố. Theo định hướng của ĐHQG-HCM, năm 2027 tiếp tục xét tuyển tổng hợp với công thức thống nhất, trong đó điểm thi Đánh giá năng lực chiếm tỷ trọng cao. Hãy theo dõi <a href="https://tuyensinh.hcmiu.edu.vn/" rel="noopener" target="_blank">tuyensinh.hcmiu.edu.vn</a> để có thông tin chính thức.</p>
+</section>
+
+<section id="nganh" class="wrap sec">
+  <h2>Ngành đào tạo do Trường cấp bằng</h2>
+  <p class="sub">Chỉ tiêu dự kiến và điểm trúng tuyển năm 2026 (Phương thức 2 – xét tuyển tổng hợp, thang điểm 100). Học phí theo Thông báo 827/TB-ĐHQT, giữ nguyên trong toàn khoá.</p>
+  <div class="filters">
+    <label class="search"><span class="sr">Tìm ngành</span><input id="q" type="search" placeholder="Tìm ngành hoặc mã ngành…" autocomplete="off"></label>
+    <div class="chips" id="groupChips" role="group" aria-label="Lọc theo nhóm ngành"></div>
+    <label class="combo-sel">Tổ hợp
+      <select id="combo"><option value="">Tất cả</option></select>
+    </label>
+  </div>
+  <div class="table-wrap">
+    <table class="tbl" id="majorTbl">
+      <thead><tr>
+        <th scope="col">Mã</th><th scope="col">Ngành</th><th scope="col" class="num">Chỉ tiêu</th>
+        <th scope="col" class="num"><button class="sort" data-sort="cut" type="button">Điểm chuẩn 2026</button></th>
+        <th scope="col">Tổ hợp</th><th scope="col" class="num"><button class="sort" data-sort="fee" type="button">Học phí / học kỳ</button></th>
+        <th scope="col" class="num">Toàn khoá (ước tính)</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p class="empty hide" id="majorEmpty">Không có ngành nào khớp bộ lọc.</p>
+  <details class="legend"><summary>Giải thích tổ hợp môn</summary><dl id="comboLegend"></dl></details>
+</section>
+
+<section id="lien-ket" class="band">
+  <div class="wrap sec">
+    <h2>Chương trình liên kết với đại học nước ngoài</h2>
+    <p class="sub">Bằng do trường đối tác cấp. Ký hiệu 2+2 nghĩa là 2 năm học tại IU, 2 năm học tại trường đối tác; 4+0 là học trọn 4 năm tại IU.</p>
+    <div class="cards" id="jointCards"></div>
+    <div class="callout">
+      <h3>Điều kiện tiếng Anh cho chương trình liên kết</h3>
+      <p>Điểm xét tuyển từ 50 trở lên và chứng chỉ tiếng Anh tối thiểu tương đương IELTS 5.5 (bậc 4 khung 6 bậc Việt Nam hoặc B2 CEFR). Thí sinh chưa có chứng chỉ được <strong>trúng tuyển có điều kiện</strong>: dự kỳ thi tiếng Anh đầu vào của Trường và phải đạt chuẩn trong tối đa 12 tháng, nếu không sẽ không được tiếp tục chương trình.</p>
+    </div>
+  </div>
+</section>
+
+<section id="phuong-thuc" class="wrap sec">
+  <h2>Phương thức xét tuyển (năm 2026)</h2>
+  <div class="two">
+    <article class="panel">
+      <p class="tag">Phương thức 1 · 1% chỉ tiêu</p>
+      <h3>Xét tuyển thẳng, ưu tiên xét tuyển</h3>
+      <p>Theo Quy chế tuyển sinh của Bộ GD&amp;ĐT: Anh hùng lao động, Anh hùng LLVT, Chiến sĩ thi đua toàn quốc; thí sinh đạt giải Nhất, Nhì, Ba học sinh giỏi quốc gia hoặc thành viên đội tuyển Olympic quốc tế; giải Nhất, Nhì, Ba cuộc thi khoa học kỹ thuật quốc gia.</p>
+      <p>Giải môn Toán hoặc Tiếng Anh được tuyển thẳng vào <strong>tất cả các ngành</strong>; các môn khác vào ngành phù hợp với môn đạt giải.</p>
+      <p class="muted">Đăng ký 01/06 – 20/06/2026 tại thisinh.hcmiu.edu.vn, sau đó nộp hồ sơ giấy: phiếu đăng ký có xác nhận của trường THPT, bản sao công chứng học bạ, giấy chứng nhận đạt giải, căn cước công dân.</p>
+    </article>
+    <article class="panel">
+      <p class="tag">Phương thức 2 · phần lớn chỉ tiêu</p>
+      <h3>Xét tuyển tổng hợp</h3>
+      <p class="formula">Điểm xét tuyển = Điểm học lực + Điểm cộng + Điểm ưu tiên</p>
+      <p class="formula small">Điểm học lực = k1 × THPT + k2 × ĐGNL + k3 × Học bạ</p>
+      <ul class="ticks">
+        <li><strong>THPT</strong> = tổng 3 môn thi tốt nghiệp theo tổ hợp ÷ 30 × 100</li>
+        <li><strong>ĐGNL</strong> = điểm thi Đánh giá năng lực ĐHQG-HCM ÷ 1200 × 100</li>
+        <li><strong>Học bạ</strong> = tổng điểm trung bình 3 môn (cả năm lớp 10, 11, 12) theo tổ hợp ÷ 30 × 100</li>
+        <li>Hệ số: k1 30–40%, k2 40–50%, k3 10–20%</li>
+        <li>Ngưỡng đầu vào: Điểm xét tuyển từ 50 trở lên</li>
+      </ul>
+      <p class="muted">Đăng ký nguyện vọng trên Hệ thống của Bộ GD&amp;ĐT từ 02/07 đến 17h00 ngày 14/07/2026.</p>
+    </article>
+  </div>
+
+  <h3 class="h3">Thiếu điểm thành phần thì quy đổi thế nào?</h3>
+  <div class="table-wrap">
+    <table class="tbl compact">
+      <thead><tr><th scope="col">Đối tượng</th><th scope="col">Cách tính Điểm học lực</th></tr></thead>
+      <tbody>
+        <tr><td>Tốt nghiệp THPT 2026, có điểm ĐGNL</td><td>k1·THPT + k2·ĐGNL + k3·Học bạ</td></tr>
+        <tr><td>Tốt nghiệp THPT 2026, không có điểm ĐGNL</td><td>k1·THPT + k2·(0,78·THPT) + k3·Học bạ</td></tr>
+        <tr><td>Tốt nghiệp trước 2026, có điểm thi THPT và ĐGNL 2026</td><td>k1·THPT + k2·ĐGNL + k3·(1,02·THPT)</td></tr>
+        <tr><td>Tốt nghiệp trước 2026, chỉ có điểm thi THPT 2026</td><td>k1·THPT + k2·(0,78·THPT) + k3·(1,02·THPT)</td></tr>
+        <tr><td>Tốt nghiệp trước 2026, chỉ có điểm ĐGNL 2026</td><td>k1·(1,28·ĐGNL) + k2·ĐGNL + k3·(1,31·ĐGNL)</td></tr>
+        <tr><td>Tốt nghiệp THPT nước ngoài</td><td>k1·Học bạ + k2·Phỏng vấn + k3·Học bạ</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Hệ số quy đổi là mức dự kiến; Trường công bố hệ số chính thức sau khi có điểm thi.</p>
+</section>
+
+<section id="tinh-diem" class="band">
+  <div class="wrap sec">
+    <h2>Tính thử điểm xét tuyển</h2>
+    <p class="sub">Theo công thức năm 2026. Kết quả chỉ để tham khảo: hệ số k chính thức do Trường công bố, và điểm chuẩn thay đổi theo từng năm.</p>
+    <form class="calc" id="calc" novalidate>
+      <fieldset>
+        <legend>Bạn thuộc trường hợp nào?</legend>
+        <select id="cCase">
+          <option value="11">Tốt nghiệp năm nay, có điểm ĐGNL</option>
+          <option value="12">Tốt nghiệp năm nay, không có điểm ĐGNL</option>
+          <option value="21">Tốt nghiệp năm trước, có điểm thi THPT và ĐGNL</option>
+          <option value="22">Tốt nghiệp năm trước, chỉ có điểm thi THPT</option>
+          <option value="23">Tốt nghiệp năm trước, chỉ có điểm ĐGNL</option>
+        </select>
+      </fieldset>
+      <fieldset class="grid3">
+        <legend>Điểm của bạn</legend>
+        <label data-need="thpt">Tổng 3 môn thi THPT <small>(0–30)</small><input id="cThpt" type="number" min="0" max="30" step="0.05" inputmode="decimal" placeholder="vd. 24.5"></label>
+        <label data-need="dgnl">Điểm ĐGNL <small>(0–1200)</small><input id="cDgnl" type="number" min="0" max="1200" step="1" inputmode="numeric" placeholder="vd. 850"></label>
+        <label data-need="hb">Tổng TB 3 môn học bạ <small>(0–30)</small><input id="cHb" type="number" min="0" max="30" step="0.05" inputmode="decimal" placeholder="vd. 25.8"></label>
+      </fieldset>
+      <fieldset class="grid3">
+        <legend>Cộng và ưu tiên</legend>
+        <label>Chứng chỉ tiếng Anh (điểm khuyến khích)
+          <select id="cEng"><option value="0">Không có / đã dùng quy đổi môn Anh</option></select>
+        </label>
+        <label>Điểm cộng khác <small>(giải thưởng, xét thưởng)</small><input id="cBonus" type="number" min="0" max="10" step="0.5" value="0" inputmode="decimal"></label>
+        <label>Khu vực
+          <select id="cArea"></select>
+        </label>
+        <label>Đối tượng ưu tiên
+          <select id="cGroup"></select>
+        </label>
+        <label>So với ngành
+          <select id="cMajor"></select>
+        </label>
+      </fieldset>
+      <details class="adv">
+        <summary>Điều chỉnh hệ số k (mặc định 35% · 45% · 20%)</summary>
+        <div class="grid3">
+          <label>k1 – THPT <small>(30–40%)</small><input id="k1" type="number" min="30" max="40" step="1" value="35"></label>
+          <label>k2 – ĐGNL <small>(40–50%)</small><input id="k2" type="number" min="40" max="50" step="1" value="45"></label>
+          <label>k3 – Học bạ <small>(10–20%)</small><input id="k3" type="number" min="10" max="20" step="1" value="20"></label>
+        </div>
+      </details>
+    </form>
+    <div class="result" id="result" aria-live="polite">
+      <p class="r-label">Điểm xét tuyển ước tính</p>
+      <p class="r-score" id="rScore">–</p>
+      <dl class="r-break" id="rBreak"></dl>
+      <p class="r-verdict" id="rVerdict">Nhập điểm để xem kết quả.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap sec">
+  <h2>Điểm cộng và ưu tiên</h2>
+  <p class="sub">Tổng điểm cộng không quá 10 điểm (thang 100), được cộng trước điểm ưu tiên.</p>
+  <div class="two wide-r">
+    <article class="panel">
+      <h3>Điểm thưởng</h3>
+      <p>Dành cho thí sinh đủ điều kiện tuyển thẳng nhưng không dùng quyền tuyển thẳng.</p>
+      <table class="tbl compact" id="prizeTbl"><thead><tr><th scope="col">Giải HSG / KHKT</th><th scope="col" class="num">Điểm cộng</th></tr></thead><tbody></tbody></table>
+      <h3>Điểm xét thưởng <small>(tối đa 5)</small></h3>
+      <ul class="ticks">
+        <li>Học ít nhất 2 năm tại một trong 149 trường THPT thuộc danh sách của Trường và học lực 3 năm THPT từ Tốt trở lên (chỉ áp dụng cho thí sinh tốt nghiệp năm tuyển sinh).</li>
+        <li>Thành tích trong 2 năm gần nhất: giải Khuyến khích HSG/KHKT quốc gia, giải cấp tỉnh/vùng, VIFOTEC, FPT Edu ResFes, Robocon, KHKT cấp Sở, giải Euréka.</li>
+      </ul>
+    </article>
+    <article class="panel">
+      <h3>Chứng chỉ tiếng Anh</h3>
+      <p>Dùng một trong hai cách: quy đổi thành điểm môn Tiếng Anh trong tổ hợp (thang 10), <em>hoặc</em> lấy điểm khuyến khích (thang 100). Không dùng cả hai.</p>
+      <div class="table-wrap">
+        <table class="tbl compact" id="engTbl">
+          <thead><tr><th scope="col">IELTS</th><th scope="col">TOEFL iBT</th><th scope="col">TOEIC L&amp;R / S&amp;W</th><th scope="col">Cambridge</th><th scope="col">CEFR</th><th scope="col" class="num">Môn Anh</th><th scope="col" class="num">Khuyến khích</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3>Điểm ưu tiên</h3>
+      <p>KV1 2,5 · KV2-NT 1,67 · KV2 0,83 · KV3 0; nhóm UT1 6,66 · UT2 3,33. Nếu Điểm học lực + Điểm cộng từ 75 trở lên, điểm ưu tiên giảm dần: <span class="nowrap">[(100 − Học lực − Cộng) ÷ 25] × mức ưu tiên</span>.</p>
+    </article>
+  </div>
+</section>
+
+<section id="hoc-phi" class="band">
+  <div class="wrap sec">
+    <h2>Học phí khoá 2026</h2>
+    <div class="fee-grid" id="feeGrid"></div>
+    <ul class="ticks">
+      <li>Học phí thu theo học kỳ chính, áp dụng cho môn học lần đầu, <strong>giữ nguyên trong toàn khoá</strong>. Chương trình 4 năm đóng 8 lần, chương trình 5 năm đóng 10 lần.</li>
+      <li>Tiếng Anh tăng cường (nếu xếp lớp): IE0 hoặc IE1 18 triệu/khoá · IE2 14 triệu/khoá · IE3 13 triệu/khoá.</li>
+      <li>Chương trình liên kết: 2.050.000 đ/tín chỉ cho môn cơ sở ngành và chuyên ngành 2 năm đầu; 4+0 West of England năm 3 3.750.000 đ, năm 4 3.875.000 đ/tín chỉ; Deakin năm 3 3.375.000 đ/tín chỉ.</li>
+      <li>Học bổng: Trường dành tối thiểu 8% nguồn thu học phí mỗi năm để cấp học bổng; ngoài ra có học bổng doanh nghiệp, miễn giảm theo quy định nhà nước và hỗ trợ vay vốn qua ngân hàng chính sách (liên hệ Phòng Công tác Sinh viên).</li>
+    </ul>
+  </div>
+</section>
+
+<section class="wrap sec">
+  <h2>Các mốc thời gian năm 2026</h2>
+  <ol class="timeline" id="timeline"></ol>
+</section>
+
+<section id="lien-he" class="band dark">
+  <div class="wrap sec contact">
+    <div>
+      <h2>Liên hệ tư vấn</h2>
+      <p id="cAddr"></p>
+      <ul class="clist" id="clist"></ul>
+      <p class="social" id="social"></p>
+    </div>
+    <div class="cta-box">
+      <h3>Sẵn sàng đăng ký?</h3>
+      <p>Xem hướng dẫn nộp hồ sơ và tin tuyển sinh mới nhất trên trang chính thức của Trường.</p>
+      <a class="btn primary" href="https://tuyensinh.hcmiu.edu.vn/" target="_blank" rel="noopener">Trang tuyển sinh chính thức</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot wrap">
+  <p>Tổng hợp ngày <span id="updated"></span> từ các văn bản công khai. Khi có khác biệt, văn bản chính thức của Trường là căn cứ.</p>
+  <ul id="sources"></ul>
+</footer>
+
+<script src="/static/landing/data.js?v=1"></script>
+<script src="/static/landing/app.js?v=1"></script>
+</body>
+</html>

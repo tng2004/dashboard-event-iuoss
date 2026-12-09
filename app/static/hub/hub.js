@@ -28,6 +28,7 @@ const EN = {
   "Chatbot: không chạy": "Chatbot: not running",
   "Chưa đọc được dữ liệu mini game: {error}": "Could not read mini game data: {error}",
   "Trang game": "Game site",
+  "Trang tuyển sinh": "Admissions page",
   "Tên đăng nhập": "Username",
   "Mật khẩu": "Password",
   "Ghi nhớ trên máy này": "Remember me on this device",
@@ -341,7 +342,9 @@ function admissionsCard(a) {
     el("div", { class: "actions" },
       el("a", { class: "btn primary", href: a.url }, t("Mở dashboard"), icon("arrow", "ico sm")),
       a.public_url ? el("a", { class: "btn ghost", href: a.public_url, target: "_blank", rel: "noopener", title: t("Trang game") },
-        icon("external", "ico sm"), t("Trang")) : null));
+        icon("external", "ico sm"), t("Trang")) : null,
+      a.redeem_only ? null : el("a", { class: "btn ghost", href: "/tuyen-sinh", target: "_blank", rel: "noopener" },
+        icon("external", "ico sm"), t("Trang tuyển sinh"))));
 }
 
 async function load() {
