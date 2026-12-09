@@ -192,3 +192,5 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 @media print { .top, .cta, .filters, #tinh-diem { display: none; } .band { background: none; } }
 .two.wide-r { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.7fr); }
 @media (max-width: 900px) { .two.wide-r { grid-template-columns: 1fr; } }
+.two > *, .contact > * { min-width: 0; }
+@media (max-width: 900px) { .two.wide-r { grid-template-columns: minmax(0, 1fr); } }
