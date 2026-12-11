@@ -239,7 +239,7 @@ function go(name) {
   $("crumb-group").textContent = group;
   $("crumb-page").textContent = page;
   $("page-title").textContent = page;
-  document.title = `${page} · Dashboard HCMIU Run Data`;
+  document.title = `${page} · Event Dashboard`;
   $("app").classList.remove("open");
   $("scrim").hidden = true;
   clearInterval(refreshTimer);
@@ -288,12 +288,12 @@ async function loadOverview(quiet = false) {
   $("ov").hidden = !e;
   if (!e) return;
   $("ov-name").textContent = e.name.toLocaleUpperCase("vi");
-  $("ov-tags").replaceChildren(
+  $("ov-tags").replaceChildren(...[   // replaceChildren(null) in ra chữ "null": lọc bỏ trước
     tag(e.is_active ? "Đang mở" : "Đã đóng", e.is_active ? "lime" : ""),
     e.landing ? tag("Trang chủ") : null,
     tag(e.needs_code ? "Có mã truy cập" : "Công khai"),
     e.bib_enabled ? tag("Tìm theo BIB") : null,
-    e.pickup_enabled ? tag("Đang phát áo") : null);
+    e.pickup_enabled ? tag("Đang phát áo") : null].filter(Boolean));
   $("st-photos").textContent = n(e.photos);
   $("st-photos-sub").textContent = `${n(e.faces)} khuôn mặt · ${n(e.errors)} lỗi`;
   $("st-runners").textContent = n(e.runners);
@@ -2436,11 +2436,7 @@ function showSurvey(data) {
   $("sv-required").checked = data.required;
   $("sv-required").disabled = !manage;
   $("sv-required").closest("label").title = manage ? "" : "Cần quyền “Khảo sát: bật/tắt, soạn bộ câu hỏi”";
-  $("sv-help").textContent = (data.required
-    ? "VĐV chưa gửi khảo sát không xem / tải được chứng nhận (kể cả bản đã tạo, kể cả VĐV đã nhận huy chương) và không " +
-      "được gửi email chứng nhận; gửi xong là mở ngay ở Không gian Runner."
-    : "VĐV nhận chứng nhận không cần khảo sát. Bật lên thì Không gian Runner hiện mục Khảo sát và khoá chứng nhận đến khi gửi.") +
-    (data.saved ? "" : " Chưa soạn riêng: đang dùng bộ câu hỏi mẫu HCMIU Run 2026.");
+  $("sv-help").hidden = true;   // Event Dashboard: không hiện đoạn hướng dẫn trong giao diện (xem README.md)
   $("sv-dist").replaceChildren(...(data.distances.length ? data.distances.map((d) => {
     const bar = el("div", { class: "bar" }, el("i"));
     bar.firstChild.style.width = pct(d.done, d.total) + "%";

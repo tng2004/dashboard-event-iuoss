@@ -4,13 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <title>Dashboard HCMIU Run Data</title>
+  <title>HCMIU Run Data — Event Dashboard</title>
   <link rel="icon" href="/static/admin/iu_logo.png">
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=34">
-  <script src="/static/admin/admin.js?v=50" defer></script>
+  <link rel="stylesheet" href="/static/admin/admin.css?v=35">
+  <link rel="stylesheet" href="/static/shared/ed.css?v=2">
+  <script src="/static/shared/ed.js?v=4" defer></script>
+  <script src="/static/shared/ed-en-common.js?v=3" defer></script>
+  <script src="/static/shared/ed-en-run.js?v=2" defer></script>
+  <script src="/static/admin/admin.js?v=52" defer></script>
 </head>
-<body>
+<body class="ed-run">
   <svg class="sprite" aria-hidden="true">
     <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
     <symbol id="i-shirt" viewBox="0 0 24 24"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></symbol>
@@ -45,8 +49,9 @@
   <section id="login-screen" class="login-screen" hidden>
     <form id="login-form" class="login-box" autocomplete="on">
       <img class="login-logo" src="/static/admin/iu_logo.png" alt="" width="76" height="76">
-      <h1>Dashboard HCMIU Run Data</h1>
-      <p class="login-sub">Album ảnh &amp; vận động viên</p>
+      <div class="ed-login-lang" data-ed-lang></div>
+      <h1>Event Dashboard</h1>
+      <p class="login-sub">HCMIU Run Data</p>
       <label class="field">
         <span>Tên đăng nhập</span>
         <span class="input-ico"><svg class="ico"><use href="#i-user"/></svg>
@@ -86,10 +91,10 @@
   <!-- Ứng dụng -->
   <div id="app" class="layout" hidden>
     <aside id="sider" class="sider">
-      <div class="sider-brand">
-        <img src="/static/admin/iu_logo.png" alt="" width="40" height="40">
-        <b>Dashboard HCMIU Run Data</b>
-      </div>
+      <a class="ed-brand" href="/" title="Event Dashboard">
+        <img src="/static/admin/iu_logo.png" alt="" width="34" height="34">
+        <span><b>Event Dashboard</b><small>HCMIU Run Data</small></span>
+      </a>
       <nav class="nav" aria-label="Chức năng">
         <div class="nav-group">
           <p class="nav-head">Vận hành</p>
@@ -132,6 +137,7 @@
           <select id="event-select" aria-label="Sự kiện"></select>
         </label>
         <div class="appbar-right">
+          <div data-ed-lang></div>
           <a id="open-site" class="icon-btn" href="/" target="_blank" rel="noopener" aria-label="Mở trang người dùng" title="Mở trang người dùng"><svg class="ico"><use href="#i-external"/></svg></a>
           <div class="user-menu">
             <button type="button" id="user-btn" class="user-btn" aria-haspopup="true" aria-expanded="false">
@@ -247,8 +253,6 @@
             </div>
             <div class="card">
               <div class="card-head"><h3>Phát ở vạch đích</h3></div>
-              <p class="muted small">Nhân viên phát huy chương bằng trang quầy, chế độ "Phát huy chương" (quét mã QR hoặc nhập BIB / CCCD / tên). Mỗi BIB chỉ phát một lần.</p>
-              <p class="muted small">Khi giải bật "Bắt buộc minh chứng" (E-certificate), VĐV đã nhận huy chương được mở chứng nhận ngay, không cần gửi minh chứng; chưa có chứng nhận thì hệ thống tự tạo theo mẫu.</p>
             </div>
           </div>
           <div class="card">
@@ -319,13 +323,11 @@
           <div class="grid-2">
             <form id="im-form" class="card">
               <div class="card-head"><h3>Nhập danh sách vận động viên</h3><button type="button" class="btn ghost sm" data-add-runner><svg class="ico sm"><use href="#i-plus"/></svg>Thêm tay từng VĐV</button></div>
-              <p class="muted">File CSV UTF-8 (trong Excel: Lưu thành &gt; CSV UTF-8). Cột bắt buộc: <b>Số BIB</b>, <b>Họ tên</b>, <b>Số điện thoại</b>. Cột thêm: Tên BIB, Cự ly, Size áo, CCCD, Ngày sinh, Email, Đối tượng.</p>
               <label class="drop">
                 <input id="im-file" type="file" accept=".csv,text/csv" required>
                 <svg class="ico lg"><use href="#i-upload"/></svg>
                 <span id="im-name">Chọn file CSV</span>
               </label>
-              <p class="muted small">Nhập lại file mới sẽ cập nhật theo số BIB; VĐV không có trong file được giữ nguyên, cùng ảnh, chứng nhận và trạng thái nhận áo.</p>
               <button class="btn primary">Nhập danh sách</button>
               <div id="im-result" class="result-box" hidden></div>
             </form>
@@ -417,7 +419,6 @@
           </div>
           <form id="geo-form" class="card">
             <div class="card-head"><h3>Giới hạn vị trí quầy</h3><span id="geo-state" class="tag"></span></div>
-            <p class="muted small">Bật thì máy nhân viên phải cho phép lấy vị trí và ở trong bán kính quanh điểm phát mới quét / tra cứu / xác nhận được trên trang quầy. Vị trí chỉ dùng để kiểm tra, không lưu lại. Thao tác trên dashboard không bị giới hạn.</p>
             <label class="check"><input id="geo-on" type="checkbox"> Bật giới hạn vị trí</label>
             <div class="row2">
               <label class="field"><span>Vĩ độ điểm phát</span><input id="geo-lat" inputmode="decimal" maxlength="40" placeholder="10.8777 (dán cả &quot;10.8777, 106.8016&quot; cũng được)" autocomplete="off"></label>
@@ -548,7 +549,6 @@
               <button class="btn primary">Lọc</button>
               <button type="button" id="lg-export" class="btn ghost"><svg class="ico sm"><use href="#i-download"/></svg>Xuất CSV</button>
             </form>
-            <p class="muted small">Ghi lại mọi thao tác trên trang quản trị, cùng các lượt phát đồ và check-in tại quầy (tài khoản "quầy").</p>
             <div class="table-wrap"><table class="table"><thead><tr><th>Thời gian</th><th>Tài khoản</th><th>Thao tác</th><th>Chi tiết</th></tr></thead><tbody id="lg-body"></tbody></table></div>
             <div class="pager">
               <span id="lg-total" class="muted"></span>
@@ -720,7 +720,6 @@
             <details class="cg-more">
               <summary>Font riêng (.ttf)</summary>
               <div class="cg-fonts">
-                <p class="muted small">Tải font .ttf có đủ dấu tiếng Việt, ví dụ font của bộ nhận diện thương hiệu.</p>
                 <label class="btn ghost sm cg-filebtn"><svg class="ico sm"><use href="#i-upload"/></svg>Tải font .ttf<input id="cg-font-file" type="file" accept=".ttf,font/ttf"></label>
                 <ul id="cg-font-list" class="cg-font-list"></ul>
               </div>
@@ -761,7 +760,6 @@
               </div>
               <button type="button" id="cg-remove-auto" class="btn danger sm">Gỡ toàn bộ chứng nhận đã tạo theo mẫu (<span id="cg-st-auto">0</span>)</button>
             </details>
-            <p class="muted small">Chạy nền trên máy chủ, có thể rời trang. VĐV tải chứng nhận ở Không gian Runner khi chức năng E-certificate đang bật (Landing &amp; chức năng).</p>
           </form>
           <div id="pf-card" class="card pf-card" hidden>
             <div class="card-head">
@@ -867,7 +865,6 @@
                   <input id="cm-test-to" type="email" maxlength="200" placeholder="Email nhận thử" autocomplete="email">
                   <button type="button" id="cm-test" class="btn ghost">Gửi thử</button>
                 </div>
-                <p class="muted small">Gửi thử dùng mẫu đang soạn, dữ liệu mẫu và một chứng nhận dựng từ mẫu hiện tại.</p>
               </div>
 
               <div class="card">
@@ -887,7 +884,6 @@
                   <p id="cm-job-text"></p>
                   <ul id="cm-job-errors" class="cg-errors"></ul>
                 </div>
-                <p class="muted small">Gửi lần lượt khoảng 1 email/giây. Gmail cá nhân giới hạn ~500 email/ngày, Google Workspace ~2.000.</p>
               </div>
             </div>
           </div>
@@ -1013,12 +1009,10 @@
           <div class="grid-2">
             <div class="card">
               <div class="card-head"><h3>Chức năng</h3></div>
-              <p class="muted">Tắt thì chức năng bị ẩn trên landing, trang VĐV, trang tìm ảnh, và máy chủ chặn luôn. Dữ liệu (ảnh, chứng nhận) vẫn giữ nguyên; bật lại là dùng tiếp.</p>
               <div id="ft-function" class="toggles"></div>
             </div>
             <div class="card">
               <div class="card-head"><h3>Nội dung landing page</h3><a id="ft-open" class="btn ghost sm" target="_blank" rel="noopener"><svg class="ico sm"><use href="#i-external"/></svg>Xem trang</a></div>
-              <p class="muted">Ẩn hoặc hiện từng khối trên trang chủ. Màn hình đầu (ảnh cover và nút vào Không gian Runner) luôn hiện.</p>
               <div id="ft-landing" class="toggles"></div>
             </div>
           </div>
@@ -1030,7 +1024,6 @@
             <div class="card-head"><h3>Ma trận quyền</h3>
               <div class="row"><button type="button" id="rl-new" class="btn ghost sm"><svg class="ico sm"><use href="#i-plus"/></svg>Thêm vai trò</button>
               <button type="button" id="rl-save" class="btn primary sm" disabled>Lưu thay đổi</button></div></div>
-            <p class="muted">Tick ô để cấp quyền cho vai trò, rồi bấm Lưu. Vai trò Quản trị viên luôn đủ quyền. Mọi tài khoản đều xem được Tổng quan và tự đổi được mật khẩu của mình.</p>
             <div class="table-wrap"><table class="table matrix"><thead id="rl-head"></thead><tbody id="rl-body"></tbody></table></div>
           </div>
         </section>

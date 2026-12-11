@@ -22,7 +22,9 @@ PERMISSIONS = {
     "yb.delete": ("Xoá ảnh, khôi phục và dọn thùng rác", "Yearbook"),
     "yb.refs": ("Xem và sửa danh sách sinh viên & mã 6 số", "Yearbook"),
     "yb.export": ("Xuất CSV danh sách sinh viên, mã 6 số, thống kê", "Yearbook"),
-    "yb.ceremony": ("Ảnh buổi lễ: bật/tắt tìm ảnh bằng selfie", "Yearbook"),
+    "yb.ceremony": ("Ảnh buổi lễ: bật/tắt tìm ảnh bằng selfie, mở/đóng khối Ảnh buổi lễ và phiếu khảo sát", "Yearbook"),
+    "yb.survey": ("Phiếu khảo sát buổi lễ: xem từng phiếu (họ tên, email, SĐT), xuất CSV, xoá phiếu cho làm lại",
+                  "Yearbook"),
     "ts.view": ("Vào dashboard Tuyển sinh: người chơi mini game, quà, trường, máy chủ, chatbot", "Tuyển sinh"),
     "ts.export": ("Xuất CSV người chơi mini game (có số điện thoại, email)", "Tuyển sinh"),
     "ts.manage": ("Sửa kho quà, tỉ lệ, cài đặt trò chơi, danh sách trường, công cụ test, tài liệu chatbot", "Tuyển sinh"),
@@ -47,7 +49,7 @@ DEFAULT_ROLES = [
 # Vai trò mặc định của dashboard Yearbook: chỉ tạo một lần (đã xoá thì không tạo lại), đánh dấu trong app_settings
 YEARBOOK_ROLES = [
     ("Yearbook – Quản lý", "Toàn bộ dashboard Yearbook, không quản lý tài khoản.",
-     ["yb.view", "yb.photos", "yb.delete", "yb.refs", "yb.export", "yb.ceremony", "logs"]),
+     ["yb.view", "yb.photos", "yb.delete", "yb.refs", "yb.export", "yb.ceremony", "yb.survey", "logs"]),
     ("Yearbook – Biên tập ảnh", "Xem, tải lên, sửa ảnh sinh viên; không xoá, không xem mã 6 số.",
      ["yb.view", "yb.photos"]),
     ("Yearbook – Chỉ xem", "Xem sinh viên, ảnh và thống kê.", ["yb.view"]),
@@ -57,6 +59,8 @@ YB_PERMS = [p for p in PERMISSIONS if p.startswith("yb.")]
 # Quyền Khảo sát tách khỏi "certs" (12/2026): cấp một lần cho vai trò đang có "certs" để không ai mất quyền đang dùng
 SURVEY_SEEDED = "roles.survey_seeded"
 SURVEY_PERMS = ["survey.view", "survey.manage"]
+# Quyền "yb.survey" (12/2026): cấp một lần cho vai trò đang có "yb.ceremony"
+YB_SURVEY_SEEDED = "roles.yb_survey_seeded"
 
 
 def parse(text: str) -> list[str]:
@@ -88,6 +92,13 @@ def ensure_defaults() -> None:
                 if "certs" in perms:
                     role.permissions = ",".join(perms + [p for p in SURVEY_PERMS if p not in perms])
             db.add(AppSetting(key=SURVEY_SEEDED, value="1"))
+        if not db.get(AppSetting, YB_SURVEY_SEEDED):
+            db.flush()
+            for role in db.scalars(select(AdminRole).where(AdminRole.is_system.is_(False))):
+                perms = parse(role.permissions)
+                if "yb.ceremony" in perms and "yb.survey" not in perms:
+                    role.permissions = ",".join(perms + ["yb.survey"])
+            db.add(AppSetting(key=YB_SURVEY_SEEDED, value="1"))
 
 
 def role_of(db, admin_id: int) -> AdminRole | None:

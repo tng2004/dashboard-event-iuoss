@@ -99,3 +99,8 @@
   .cb-person { width: 160px !important; }
 }
 @media (max-width: 600px) { #who { display: none; } }
+
+/* Event Dashboard: khung chung (menu trái + thanh trên) */
+.cb-app.ed-shell { flex-direction: row; }
+.cb-head { padding: 0; background: none; border: 0; }
+

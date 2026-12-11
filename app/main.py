@@ -174,7 +174,7 @@ def create_app() -> FastAPI:
             "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'")
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        elif request.url.path.startswith(("/static/admin/", "/static/certs/", "/static/ts/")):
+        elif request.url.path.startswith(("/static/admin/", "/static/certs/", "/static/ts/", "/static/hub/", "/static/shared/", "/admin/ed/")):
             # trang quản trị đổi thường xuyên: không để Cloudflare/trình duyệt giữ bản cũ hàng giờ
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -205,6 +205,8 @@ def create_app() -> FastAPI:
     # dashboard Yearbook dùng đường dẫn tài nguyên như khi mở qua server yearbook (/admin/assets, /admin/fonts);
     # ở dashboard tổng nó được phục vụ thẳng từ đây (middleware chỉ cho các đường dẫn /admin/* ở tên miền quản trị)
     app.mount("/admin/assets", StaticFiles(directory=STATIC / "yb"), name="yb-assets")
+    # phần dùng chung của mọi dashboard (static/shared: ed.css, ed.js, từ điển tiếng Anh); yearbook chuyển tiếp /admin/ed/*
+    app.mount("/admin/ed", StaticFiles(directory=STATIC / "shared"), name="ed-shared")
     app.mount("/admin/fonts", StaticFiles(directory=STATIC / "fonts"), name="yb-fonts")
 
     @app.get("/")

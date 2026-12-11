@@ -6,8 +6,16 @@ const $ = (id) => document.getElementById(id);
 const KEY = "admin:session";
 /* ---------- Ngôn ngữ: tiếng Việt (mặc định) / tiếng Anh, chọn ở nút VI / EN, nhớ trong localStorage.
    Chuỗi gốc tiếng Việt là khoá; lời nhắn từ máy chủ (lỗi, tên sự kiện, vai trò tự đặt) giữ nguyên. ---------- */
-const LANG_KEY = "hub:lang";
 const EN = {
+  "Tất cả sự kiện": "All events",
+  "Tốt nghiệp": "Graduation",
+  "Sự kiện khác": "Other events",
+  "Mảng sự kiện": "Event areas",
+  "Lễ tốt nghiệp & Yearbook": "Graduation & Yearbook",
+  "Ảnh kỷ yếu, mã 6 số, ảnh buổi lễ": "Yearbook photos, 6-digit codes, ceremony photos",
+  "Trang người dùng": "Public page",
+  "Đợt": "Batches",
+  "Chứng nhận sự kiện & workshop": "Event & workshop certificates",
   "Dashboard sự kiện — IU": "Event dashboard — IU",
   "Trường Đại học Quốc tế · ĐHQG-HCM": "International University · VNU-HCM",
   "Dashboard sự kiện": "Event dashboard",
@@ -94,7 +102,8 @@ const EN = {
   "Yearbook – Biên tập ảnh": "Yearbook – Photo editor",
   "Yearbook – Chỉ xem": "Yearbook – Viewer",
 };
-let lang = (() => { try { return localStorage.getItem(LANG_KEY) === "en" ? "en" : "vi"; } catch { return "vi"; } })();
+// ngôn ngữ chung của mọi dashboard: static/shared/ed.js (khoá "ed:lang"); nút VI / EN do ed.js vẽ
+const lang = window.ED ? window.ED.lang : "vi";
 function t(vi, vars = {}) {
   const text = lang === "en" && EN[vi] ? EN[vi] : vi;
   return text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
@@ -107,7 +116,7 @@ let lastData = null;
 function applyLang() {
   document.documentElement.lang = lang;
   fmt = new Intl.NumberFormat(lang === "en" ? "en-US" : "vi-VN");
-  document.title = t("Dashboard sự kiện — IU");
+  document.title = "Event Dashboard";
   for (const node of document.querySelectorAll("[data-i18n]")) {
     if (!node.dataset.vi) node.dataset.vi = node.textContent.trim();
     node.textContent = t(node.dataset.vi);
@@ -119,20 +128,9 @@ function applyLang() {
       node.setAttribute(attr, t(node.dataset[key]));
     }
   }
-  for (const b of document.querySelectorAll("[data-lang]")) {
-    const on = b.dataset.lang === lang;
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-pressed", on ? "true" : "false");
-  }
   if (lastData) render(lastData);
 }
-for (const b of document.querySelectorAll("[data-lang]")) {
-  b.onclick = () => {
-    lang = b.dataset.lang;
-    try { localStorage.setItem(LANG_KEY, lang); } catch { /* chế độ riêng tư */ }
-    applyLang();
-  };
-}
+
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 let session = "";
 
@@ -230,121 +228,82 @@ $("logout").onclick = async () => {
 
 $("refresh").onclick = () => load().then(() => toast(t("Đã cập nhật số liệu."))).catch((er) => toast(er.message, true));
 
-/* ---------- Thẻ ---------- */
+/* ---------- Thẻ: gọn, tối đa 3 số liệu, một nút mở dashboard + một nút mở trang người dùng ---------- */
 const KIND = {
-  run: ["Giải chạy", "run", "run"], graduation: ["Lễ tốt nghiệp", "graduation", "cap"], other: ["Sự kiện", "other", "calendar"],
+  run: ["Giải chạy", "run"], graduation: ["Lễ tốt nghiệp", "cap"], other: ["Sự kiện", "calendar"],
 };
 
 function stat(label, value, sub) {
-  return el("div", {}, el("dt", { text: t(label) }), el("dd", {}, value, sub ? el("small", { text: ` ${sub}` }) : null));
+  return el("div", {}, el("dt", { text: t(label), title: t(label) }), el("dd", {}, value, sub ? el("small", { text: ` ${sub}` }) : null));
 }
+function card({ icon: ic, title, meta, tags = [], stats = [], note, open, openText = "Mở dashboard", site }) {
+  return el("article", { class: "card" },
+    el("div", { class: "card-head" },
+      el("span", { class: "badge" }, icon(ic)),
+      el("div", {}, el("h3", { text: title }), meta ? el("p", { text: meta }) : null)),
+    tags.length ? el("div", { class: "tags" }, ...tags) : null,
+    stats.length ? el("dl", { class: "stats" }, ...stats.slice(0, 3)) : null,
+    note ? el("p", { class: "note", text: note }) : null,
+    el("div", { class: "actions" },
+      el("a", { class: "btn primary", href: open }, t(openText), icon("arrow", "ico sm")),
+      site ? el("a", { class: "btn ghost", href: site, target: "_blank", rel: "noopener", title: t("Trang người dùng"), "aria-label": t("Trang người dùng") },
+        icon("external", "ico sm")) : null));
+}
+const tag = (ok, text) => el("span", { class: `tag ${ok === true ? "ok" : ok === false ? "off" : ok}`, text: t(text) });
 
 function eventCard(e, publicUrl) {
-  const [kindName, kindClass, kindIcon] = KIND[e.kind] || KIND.other;
-  const tags = [el("span", { class: `tag ${e.is_active ? "ok" : "off"}`, text: t(e.is_active ? "Đang mở" : "Đã đóng") })];
-  if (e.yearbook_ceremony) tags.push(el("span", { class: "tag info", text: t("Ảnh buổi lễ Yearbook") }));
-  let stats;
-  if (e.kind === "run") {
-    stats = [
-      stat("Vận động viên", n(e.runners)),
-      stat("Đã nhận racekit", n(e.shirts_received), `${pct(e.shirts_received, e.runners)}%`),
-      stat("Đã nhận huy chương", n(e.medals)),
-      stat("Chứng nhận", n(e.certificates)),
-    ];
-  } else {
-    stats = [
-      stat("Ảnh đã xử lý", n(e.photos)),
-      stat("Khuôn mặt", n(e.faces)),
-      e.errors ? stat("Ảnh lỗi", n(e.errors)) : null,
-    ].filter(Boolean);
-  }
-  const open = `/admin?e=${encodeURIComponent(e.slug)}`;
-  const site = publicUrl ? `${publicUrl}/?e=${encodeURIComponent(e.slug)}` : `/?e=${encodeURIComponent(e.slug)}`;
-  return el("article", { class: "card" },
-    el("div", { class: "card-head" },
-      el("span", { class: `badge ${kindClass}` }, icon(kindIcon)),
-      el("div", {}, el("h3", { text: e.name }), el("p", { text: `${t(kindName)} · ${e.slug}` }))),
-    el("div", { class: "tags" }, ...tags),
-    el("dl", { class: "stats" }, ...stats),
-    el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: open }, t("Mở dashboard"), icon("arrow", "ico sm")),
-      el("a", { class: "btn ghost", href: site, target: "_blank", rel: "noopener", title: t("Trang người dùng") }, icon("external", "ico sm"), t("Trang"))));
+  const [kindName, kindIcon] = KIND[e.kind] || KIND.other;
+  const stats = e.kind === "run"
+    ? [stat("Vận động viên", n(e.runners)), stat("Đã nhận racekit", n(e.shirts_received), `${pct(e.shirts_received, e.runners)}%`),
+      stat("Chứng nhận", n(e.certificates))]
+    : [stat("Ảnh đã xử lý", n(e.photos)), stat("Khuôn mặt", n(e.faces)), e.errors ? stat("Ảnh lỗi", n(e.errors)) : null].filter(Boolean);
+  return card({
+    icon: kindIcon, title: e.name, meta: `${t(kindName)} · ${e.slug}`,
+    tags: [tag(e.is_active, e.is_active ? "Đang mở" : "Đã đóng")], stats,
+    open: `/admin?e=${encodeURIComponent(e.slug)}`,
+    site: publicUrl ? `${publicUrl}/?e=${encodeURIComponent(e.slug)}` : `/?e=${encodeURIComponent(e.slug)}`,
+  });
 }
 
-/* Lễ tốt nghiệp và Yearbook là một (không liên quan giải chạy): một thẻ, mở dashboard Yearbook,
-   trong đó có cả ảnh buổi lễ (sự kiện YB_EVENT). */
+/* Lễ tốt nghiệp và Yearbook là một: một thẻ, mở dashboard Yearbook (có cả ảnh buổi lễ, sự kiện YB_EVENT). */
 function yearbookCard(y, ceremony) {
-  const stats = y.ok
-    ? [stat("Ảnh kỷ yếu", n(y.photos)), stat("Sinh viên có ảnh", n(y.owners), `/ ${n(y.students)}`),
-      stat("Chưa có ảnh", n(y.missing))]
-    : [];
-  if (ceremony) stats.push(stat("Ảnh buổi lễ", n(ceremony.photos), ceremony.faces ? t("{n} khuôn mặt", { n: n(ceremony.faces) }) : ""));
-  const tags = [el("span", { class: `tag ${y.ok ? "ok" : "err"}`, text: t(y.ok ? "Yearbook đang hoạt động" : "Lỗi kết nối Yearbook") })];
-  if (ceremony) tags.push(el("span", { class: `tag ${ceremony.is_active ? "ok" : "off"}`,
-    text: t(ceremony.is_active ? "Tìm ảnh buổi lễ: đang mở" : "Tìm ảnh buổi lễ: đã đóng") }));
-  return el("article", { class: "card" },
-    el("div", { class: "card-head" },
-      el("span", { class: "badge yearbook" }, icon("cap")),
-      el("div", {}, el("h3", { text: t("Lễ tốt nghiệp & Yearbook 2026") }),
-        el("p", { text: t("Ảnh kỷ yếu sinh viên, mã 6 số, ảnh buổi lễ") }))),
-    el("div", { class: "tags" }, ...tags),
-    stats.length ? el("dl", { class: "stats" }, ...stats) : null,
-    y.ok ? null : el("p", { class: "note", text: t("Chưa đọc được dữ liệu Yearbook: {error}", { error: y.error }) }),
-    el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: y.url }, t("Mở dashboard"), icon("arrow", "ico sm")),
-      el("a", { class: "btn ghost", href: "https://yearbook.iuoss.com", target: "_blank", rel: "noopener", title: t("Trang Yearbook") },
-        icon("external", "ico sm"), t("Trang"))));
+  const stats = y.ok ? [stat("Ảnh kỷ yếu", n(y.photos)), stat("Sinh viên có ảnh", n(y.owners), `/ ${n(y.students)}`)] : [];
+  if (ceremony) stats.push(stat("Ảnh buổi lễ", n(ceremony.photos)));
+  const tags = [tag(y.ok ? true : "err", y.ok ? "Yearbook đang hoạt động" : "Lỗi kết nối Yearbook")];
+  if (ceremony) tags.push(tag(ceremony.is_active, ceremony.is_active ? "Tìm ảnh buổi lễ: đang mở" : "Tìm ảnh buổi lễ: đã đóng"));
+  return card({
+    icon: "cap", title: t("Lễ tốt nghiệp & Yearbook 2026"), meta: t("Ảnh kỷ yếu, mã 6 số, ảnh buổi lễ"), tags, stats,
+    note: y.ok ? "" : t("Chưa đọc được dữ liệu Yearbook: {error}", { error: y.error }),
+    open: y.url, site: "https://yearbook.iuoss.com",
+  });
 }
 
-/* Chứng nhận sự kiện / workshop: module riêng (/cert-admin), không gắn giải chạy hay Yearbook. */
+/* Chứng nhận sự kiện / workshop: module riêng (/cert-admin). */
 function certCard(c) {
-  const stats = [stat("Đợt chứng nhận", n(c.batches)), stat("Người nhận", n(c.recipients)),
-    stat("Đã tạo", n(c.made), c.recipients ? `${pct(c.made, c.recipients)}%` : ""), stat("Đã gửi email", n(c.mailed))];
-  const tags = [el("span", { class: "tag info", text: t("Workshop · hội thảo · sự kiện") })];
-  if (c.public) tags.push(el("span", { class: "tag ok", text: t("{n} trang tra cứu đang mở", { n: n(c.public) }) }));
-  const latest = c.latest.length
-    ? el("p", { class: "note soft", text: t("Gần đây: {list}", { list: c.latest.map((b) => `${b.name} (${n(b.made)}/${n(b.recipients)})`).join(" · ") }) })
-    : el("p", { class: "note soft", text: t("Tạo đợt chứng nhận cho workshop / sự kiện: tải mẫu PDF, nhập danh sách, tạo hàng loạt, tải ZIP, gửi email.") });
-  return el("article", { class: "card" },
-    el("div", { class: "card-head" },
-      el("span", { class: "badge cert" }, icon("award")),
-      el("div", {}, el("h3", { text: t("Chứng nhận sự kiện & workshop") }),
-        el("p", { text: t("E-certificate theo mẫu, danh sách tuỳ ý") }))),
-    el("div", { class: "tags" }, ...tags),
-    el("dl", { class: "stats" }, ...stats),
-    latest,
-    el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: c.url }, t("Mở dashboard"), icon("arrow", "ico sm"))));
+  const tags = c.public ? [tag(true, t("{n} trang tra cứu đang mở", { n: n(c.public) }))] : [];
+  return card({
+    icon: "award", title: t("Chứng nhận sự kiện & workshop"), meta: t("Workshop · hội thảo · sự kiện"), tags,
+    stats: [stat("Đợt", n(c.batches)), stat("Người nhận", n(c.recipients)),
+      stat("Đã tạo", n(c.made), c.recipients ? `${pct(c.made, c.recipients)}%` : "")],
+    open: c.url,
+  });
 }
 
-/* Tuyển sinh IU: mini game (server Node riêng) + chatbot Zalo OA, mở /ts-admin (Album chuyển tiếp API của game). */
+/* Tuyển sinh IU: mini game + chatbot Zalo OA (/ts-admin). Tài khoản chỉ có quyền quầy: mở thẳng quầy đổi quà. */
 function admissionsCard(a) {
-  if (a.redeem_only) return el("article", { class: "card" },
-    el("div", { class: "card-head" },
-      el("span", { class: "badge ts" }, icon("gift")),
-      el("div", {}, el("h3", { text: t("Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh") }), el("p", { text: t("Quầy đổi quà mini game") }))),
-    el("div", { class: "actions" }, el("a", { class: "btn primary", href: a.url }, t("Mở quầy đổi quà"), icon("arrow", "ico sm"))));
+  const title = t("Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh");
+  if (a.redeem_only) return card({ icon: "gift", title, meta: t("Quầy đổi quà mini game"), open: a.url, openText: "Mở quầy đổi quà" });
   const stats = a.ok
     ? [stat("Người chơi", n(a.players), t("{n} hôm nay", { n: n(a.today) })), stat("Mã quà đã phát", n(a.gifts)),
       stat("Đã nhận tại quầy", n(a.redeemed), a.gifts ? `${pct(a.redeemed, a.gifts)}%` : "")]
-      .concat(a.bot_today != null ? [stat("Câu hỏi chatbot hôm nay", n(a.bot_today))] : [])
     : [];
-  const tags = [el("span", { class: `tag ${a.ok ? "ok" : "err"}`, text: t(a.ok ? "Mini game đang chạy" : "Lỗi kết nối mini game") })];
-  if (a.bot) tags.push(el("span", { class: `tag ${a.bot.ok ? "ok" : "off"}`, text: t(a.bot.ok ? "Chatbot: đang chạy" : "Chatbot: không chạy") }));
-  return el("article", { class: "card" },
-    el("div", { class: "card-head" },
-      el("span", { class: "badge ts" }, icon("gift")),
-      el("div", {}, el("h3", { text: t("Tuyển sinh Trường Đại học Quốc tế – Đại học Quốc gia TP. Hồ Chí Minh") }),
-        el("p", { text: t("Mini game chơi game nhận quà · Chatbot Zalo OA") }))),
-    el("div", { class: "tags" }, ...tags),
-    stats.length ? el("dl", { class: "stats" }, ...stats) : null,
-    a.ok ? null : el("p", { class: "note", text: t("Chưa đọc được dữ liệu mini game: {error}", { error: a.error }) }),
-    el("div", { class: "actions" },
-      el("a", { class: "btn primary", href: a.url }, t("Mở dashboard"), icon("arrow", "ico sm")),
-      a.public_url ? el("a", { class: "btn ghost", href: a.public_url, target: "_blank", rel: "noopener", title: t("Trang game") },
-        icon("external", "ico sm"), t("Trang")) : null,
-      a.redeem_only ? null : el("a", { class: "btn ghost", href: "/tuyen-sinh", target: "_blank", rel: "noopener" },
-        icon("external", "ico sm"), t("Trang tuyển sinh"))));
+  const tags = [tag(a.ok ? true : "err", a.ok ? "Mini game đang chạy" : "Lỗi kết nối mini game")];
+  if (a.bot) tags.push(tag(a.bot.ok, a.bot.ok ? "Chatbot: đang chạy" : "Chatbot: không chạy"));
+  return card({
+    icon: "gift", title, meta: t("Mini game chơi game nhận quà · Chatbot Zalo OA"), tags, stats,
+    note: a.ok ? "" : t("Chưa đọc được dữ liệu mini game: {error}", { error: a.error }),
+    open: a.url, site: "/tuyen-sinh",
+  });
 }
 
 async function load() {
@@ -355,26 +314,44 @@ async function load() {
   render(data);
 }
 
+/* Ba mảng: Tuyển sinh, Tốt nghiệp (Yearbook + lễ tốt nghiệp), Sự kiện khác (giải chạy, chứng nhận, sự kiện khác).
+   Menu trái lọc theo mảng (#tuyen-sinh, #tot-nghiep, #su-kien-khac); không có # là tất cả. */
+const AREAS = [
+  ["tuyen-sinh", "Tuyển sinh", "gift"], ["tot-nghiep", "Tốt nghiệp", "cap"], ["su-kien-khac", "Sự kiện khác", "star"],
+];
 function render(data) {
   const name = data.me.full_name || data.me.username;
-  $("who").textContent = `${name} · ${t(data.me.role)}`;
-  $("hello").textContent = t("Xin chào, {name}", { name });
-  // hai mảng riêng: giải chạy (dashboard /admin) và lễ tốt nghiệp + Yearbook (dashboard /yb-admin)
+  $("who").textContent = name;
+  $("who").title = t(data.me.role);
+  $("avatar").textContent = (name || "?").trim().charAt(0).toUpperCase();
   const byActive = (a, b) => b.is_active - a.is_active;
   const ceremony = data.yearbook ? data.events.find((e) => e.yearbook_ceremony) : null;
-  const runs = data.events.filter((e) => e.kind === "run").sort(byActive);
-  const others = data.events.filter((e) => e.kind !== "run" && e !== ceremony).sort(byActive);
-  const groups = [
-    ["Giải chạy", runs.map((e) => eventCard(e, data.public_url))],
-    ["Lễ tốt nghiệp & Yearbook", data.yearbook ? [yearbookCard(data.yearbook, ceremony)] : []],
-    ["Chứng nhận", data.certificates ? [certCard(data.certificates)] : []],
-    ["Tuyển sinh", data.admissions ? [admissionsCard(data.admissions)] : []],
-    ["Sự kiện khác", others.map((e) => eventCard(e, data.public_url))],
-  ].filter(([, cards]) => cards.length);
-  $("cards").replaceChildren(...groups.map(([title, cards]) =>
-    el("section", { class: "group" }, el("h3", { class: "group-title", text: t(title) }), el("div", { class: "cards" }, ...cards))));
-  $("empty").hidden = groups.length > 0;
+  const events = data.events.filter((e) => e !== ceremony).sort(byActive);
+  const cards = {
+    "tuyen-sinh": data.admissions ? [admissionsCard(data.admissions)] : [],
+    "tot-nghiep": [...(data.yearbook ? [yearbookCard(data.yearbook, ceremony)] : []),
+      ...events.filter((e) => e.kind === "graduation").map((e) => eventCard(e, data.public_url))],
+    "su-kien-khac": [...events.filter((e) => e.kind === "run").map((e) => eventCard(e, data.public_url)),
+      ...(data.certificates ? [certCard(data.certificates)] : []),
+      ...events.filter((e) => e.kind !== "run" && e.kind !== "graduation").map((e) => eventCard(e, data.public_url))],
+  };
+  const pick = location.hash.slice(1);
+  const current = AREAS.some(([id]) => id === pick) ? pick : "";
+  const total = AREAS.reduce((a, [id]) => a + cards[id].length, 0);
+  $("nav").replaceChildren(
+    el("a", { href: "#", class: current ? "" : "on" }, icon("grid"), el("span", { text: t("Tất cả sự kiện") }), el("span", { class: "count", text: n(total) })),
+    el("p", { class: "ed-nav-head", text: t("Mảng sự kiện") }),
+    ...AREAS.map(([id, label, ic]) => el("a", { href: `#${id}`, class: current === id ? "on" : "" },
+      icon(ic), el("span", { text: t(label) }), el("span", { class: "count", text: n(cards[id].length) }))));
+  const title = current ? t(AREAS.find(([id]) => id === current)[1]) : t("Tất cả sự kiện");
+  $("page-title").textContent = title;
+  $("top-title").textContent = title;
+  const shown = AREAS.filter(([id]) => (!current || id === current) && cards[id].length);
+  $("cards").replaceChildren(...shown.map(([id, label]) =>
+    el("section", { class: "group", id: `g-${id}` }, el("h2", { class: "group-title", text: t(label) }), el("div", { class: "cards" }, ...cards[id]))));
+  $("empty").hidden = shown.length > 0;
 }
+window.addEventListener("hashchange", () => { if (lastData) render(lastData); });
 
 applyLang();
 session = stored();

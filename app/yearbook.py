@@ -19,8 +19,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from sqlalchemy import (BigInteger, Column, DateTime, Integer, MetaData, SmallInteger, String, Table,
-                        UniqueConstraint, create_engine, delete, func, insert, select, update)
+from sqlalchemy import (BigInteger, Column, DateTime, Integer, MetaData, SmallInteger, String, Table, Text,
+                        UniqueConstraint, or_, create_engine, delete, func, insert, select, update)
 
 from .config import settings
 
@@ -56,6 +56,19 @@ survey_tickets = Table(
     "survey_tickets", metadata,
     Column("id", String(32), primary_key=True), Column("ip", String(64), nullable=False),
     Column("created_at", DateTime, server_default=func.now()), Column("done_at", DateTime),
+    mysql_charset="utf8mb4",
+)
+# Phiếu khảo sát buổi lễ (yearbook src/grad.js tạo bảng; mỗi MSSV một dòng, nộp lại thì ghi đè)
+survey_responses = Table(
+    "survey_responses", metadata,
+    Column("mssv", String(20), primary_key=True), Column("ho_ten", String(120), nullable=False),
+    Column("email", String(160), nullable=False), Column("phone", String(20), nullable=False),
+    Column("viec_lam", String(20), nullable=False), Column("khu_vuc", String(40)), Column("linh_vuc", String(200)),
+    Column("kenh", String(60)), Column("kenh_truong", String(200)), Column("don_vi", String(200)),
+    Column("ly_do", String(120)), Column("hoc_tiep", String(40)), Column("ho_tro", String(500), nullable=False),
+    Column("gop_y", Text, nullable=False), Column("ticket", String(32), nullable=False),
+    Column("ip", String(64), nullable=False),
+    Column("created_at", DateTime, server_default=func.now()), Column("updated_at", DateTime, server_default=func.now()),
     mysql_charset="utf8mb4",
 )
 photo_trash = Table(
@@ -607,3 +620,131 @@ def forget_missing(photo_id: int) -> None:
             raise YbError("File ảnh vẫn còn, hãy dùng Xoá (vào thùng rác).")
         conn.execute(delete(photos).where(photos.c.id == photo_id))
         clear_cache(photo_id)
+
+
+# ---------- Khối "Ảnh buổi lễ" và phiếu khảo sát ----------
+# Cài đặt nằm ở YB_DIR/data/grad-settings.json; yearbook (src/grad.js) đọc lại khi file đổi.
+#   open: hiện khối Ảnh buổi lễ (không có khoá thì yearbook dùng GRAD_OPEN trong .env)
+#   required: bắt buộc nộp phiếu trước khi tìm ảnh (mặc định có)
+#   accepting: còn nhận phiếu mới / sửa phiếu (mặc định có; tắt thì người đã nộp vẫn xem được ảnh)
+
+GRAD_DEFAULTS = {"open": None, "required": True, "accepting": True}
+SURVEY_COLS = ["mssv", "ho_ten", "email", "phone", "viec_lam", "khu_vuc", "linh_vuc", "kenh", "kenh_truong",
+               "don_vi", "ly_do", "hoc_tiep", "ho_tro", "gop_y"]
+SURVEY_LABELS = ["MSSV", "Họ và tên", "Email", "Số điện thoại", "Tình hình việc làm", "Khu vực làm việc",
+                 "Lĩnh vực", "Kênh tìm việc", "Kênh của Trường", "Đơn vị công tác", "Lý do chưa có việc",
+                 "Hình thức học tiếp", "Mong muốn Nhà trường hỗ trợ", "Góp ý"]
+
+
+def grad_settings_file() -> Path:
+    return data_dir() / "grad-settings.json"
+
+
+def grad_settings() -> dict:
+    import json
+    out = dict(GRAD_DEFAULTS)
+    try:
+        raw = json.loads(grad_settings_file().read_text("utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    for key in GRAD_DEFAULTS:
+        if isinstance(raw.get(key), bool):
+            out[key] = raw[key]
+    out["updated_at"], out["updated_by"] = raw.get("updated_at"), raw.get("updated_by")
+    return out
+
+
+def save_grad_settings(changes: dict, by: str) -> dict:
+    import json
+    with _files_lock:
+        cur = grad_settings()
+        data = {k: cur[k] for k in GRAD_DEFAULTS if cur[k] is not None}
+        data.update({k: bool(v) for k, v in changes.items() if k in GRAD_DEFAULTS and v is not None})
+        data["updated_at"], data["updated_by"] = datetime.now().isoformat(timespec="seconds"), by
+        path = grad_settings_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+        tmp.replace(path)
+    return grad_settings()
+
+
+def _survey_filter(stmt, q: str = "", viec_lam: str = ""):
+    if viec_lam == "co":
+        stmt = stmt.where(survey_responses.c.viec_lam == "Đã có việc làm")
+    elif viec_lam == "chua":
+        stmt = stmt.where(survey_responses.c.viec_lam == "Chưa có việc làm")
+    text = q.strip()
+    if text:
+        like = f"%{text}%"
+        conds = [survey_responses.c.ho_ten.like(like), survey_responses.c.email.like(like),
+                 survey_responses.c.phone.like(like)]
+        if norm_mssv(text):
+            conds.append(survey_responses.c.mssv.like(f"%{norm_mssv(text)}%"))
+        stmt = stmt.where(or_(*conds))
+    return stmt
+
+
+def survey_rows(q: str = "", viec_lam: str = "") -> list[dict]:
+    stmt = _survey_filter(select(survey_responses), q, viec_lam).order_by(survey_responses.c.updated_at.desc())
+    with engine().connect() as conn:
+        rows = conn.execute(stmt).mappings().all()
+    return [{**{c: r[c] for c in SURVEY_COLS}, "created_at": _iso(r["created_at"]),
+             "updated_at": _iso(r["updated_at"])} for r in rows]
+
+
+def survey_stats() -> dict:
+    """Thống kê câu trả lời (không có thông tin cá nhân)."""
+    from collections import Counter
+    with engine().connect() as conn:
+        rows = conn.execute(select(survey_responses.c.mssv, survey_responses.c.viec_lam, survey_responses.c.khu_vuc,
+                                   survey_responses.c.linh_vuc, survey_responses.c.kenh,
+                                   survey_responses.c.kenh_truong, survey_responses.c.ly_do,
+                                   survey_responses.c.hoc_tiep, survey_responses.c.ho_tro,
+                                   survey_responses.c.created_at)).mappings().all()
+        tickets = conn.execute(select(func.count()).select_from(survey_tickets)).scalar() or 0
+        done = conn.execute(select(func.count()).select_from(survey_tickets)
+                            .where(survey_tickets.c.done_at.is_not(None))).scalar() or 0
+
+    def count(key, split=False):
+        c = Counter()
+        for r in rows:
+            v = r[key]
+            if not v:
+                continue
+            for part in (v.split(" | ") if split else [v]):
+                c["Khác" if part.startswith("Khác: ") else part] += 1
+        return [{"label": k, "n": n} for k, n in c.most_common()]
+
+    days = Counter(str(r["created_at"])[:10] for r in rows if r["created_at"])
+    refs = refs_map()
+    return {
+        "total": len(rows), "students": len(refs), "inList": sum(1 for r in rows if r["mssv"] in refs),
+        "tickets": tickets, "ticketsDone": done,
+        "byDay": [{"day": d, "n": n} for d, n in sorted(days.items())],
+        "charts": {"viec_lam": count("viec_lam"), "khu_vuc": count("khu_vuc"), "linh_vuc": count("linh_vuc"),
+                   "kenh": count("kenh"), "kenh_truong": count("kenh_truong"), "ly_do": count("ly_do"),
+                   "hoc_tiep": count("hoc_tiep"), "ho_tro": count("ho_tro", split=True)},
+    }
+
+
+def survey_get(mssv: str) -> dict | None:
+    with engine().connect() as conn:
+        r = conn.execute(select(survey_responses).where(survey_responses.c.mssv == norm_mssv(mssv))).mappings().first()
+    if not r:
+        return None
+    return {**{c: r[c] for c in SURVEY_COLS}, "created_at": _iso(r["created_at"]),
+            "updated_at": _iso(r["updated_at"])}
+
+
+def survey_delete(mssv: str, reset_ticket: bool) -> bool:
+    """Xoá phiếu của một MSSV. reset_ticket: trình duyệt đã nộp phiếu này phải làm lại mới tìm được ảnh."""
+    mssv = norm_mssv(mssv)
+    with engine().begin() as conn:
+        ticket = conn.execute(select(survey_responses.c.ticket).where(survey_responses.c.mssv == mssv)).scalar()
+        if ticket is None:
+            return False
+        conn.execute(delete(survey_responses).where(survey_responses.c.mssv == mssv))
+        if reset_ticket:
+            conn.execute(update(survey_tickets).where(survey_tickets.c.id == ticket).values(done_at=None))
+    return True

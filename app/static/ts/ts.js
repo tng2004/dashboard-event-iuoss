@@ -50,12 +50,8 @@ $("#logout").onclick = async () => {
   await fetch("/api/admin/logout", { method: "POST", headers: { "X-Admin-Session": session } }).catch(() => {});
   toHub();
 };
-$("#theme").onclick = () => {
-  const d = document.documentElement, cur = d.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
-  d.dataset.theme = cur === "dark" ? "light" : "dark";
-  try { localStorage.setItem("ts:theme", d.dataset.theme); } catch { /* bỏ qua */ }
-};
-try { const t = localStorage.getItem("ts:theme"); if (t) document.documentElement.dataset.theme = t; } catch { /* bỏ qua */ }
+// Event Dashboard: chỉ một giao diện sáng (bỏ nút Sáng/Tối)
+try { localStorage.removeItem("ts:theme"); } catch { /* bỏ qua */ }
 
 async function boot() {
   if (!session) return toHub();
@@ -76,7 +72,7 @@ async function boot() {
   if (INFO.public_url) {
     $("#siteLink").href = INFO.public_url;
     $("#siteLink").classList.remove("hide");
-    $("#quayLink").href = INFO.public_url + "/quay";
+    if ($("#quayLink")) $("#quayLink").href = INFO.public_url + "/quay";
   }
   $("#boot").classList.add("hide");
   $("#app").classList.remove("hide");

@@ -3,7 +3,8 @@ chuyển tiếp request về đây kèm header X-YB-Proxy (main.py chặn mọi 
 
 Dùng chung tài khoản, phiên (X-Admin-Session), vai trò, ma trận quyền và nhật ký với trang quản trị /admin.
 Quyền: yb.view (vào dashboard, xem), yb.photos (tải/sửa ảnh), yb.delete (xoá, thùng rác), yb.refs (mã 6 số),
-yb.export (xuất CSV), yb.ceremony (bật/tắt tìm ảnh buổi lễ), logs (nhật ký), admins (tài khoản & ma trận quyền).
+yb.export (xuất CSV), yb.ceremony (bật/tắt tìm ảnh buổi lễ, mở/đóng khối và phiếu khảo sát),
+yb.survey (xem/xoá phiếu khảo sát, có email + SĐT), logs (nhật ký), admins (tài khoản & ma trận quyền).
 """
 import csv
 import io
@@ -641,6 +642,85 @@ def ceremony_search(body: SearchToggle, user: AdminUser = Depends(need("yb.cerem
     features.CACHE.clear()
     act(user, "bật tìm ảnh buổi lễ" if body.on else "tắt tìm ảnh buổi lễ", event.slug)
     return _ceremony_brief()
+
+
+# ---------- Phiếu khảo sát buổi lễ (yearbook src/grad.js) ----------
+
+class GradSettings(BaseModel):
+    open: bool | None = None
+    required: bool | None = None
+    accepting: bool | None = None
+
+
+@router.get("/survey", dependencies=[Depends(need("yb.view"))])
+def survey():
+    return {"settings": yb.grad_settings(), "stats": yb.survey_stats()}
+
+
+@router.put("/survey/settings")
+def survey_settings(body: GradSettings, user: AdminUser = Depends(need("yb.ceremony"))):
+    changes = body.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(400, "Không có thay đổi.")
+    out = yb.save_grad_settings(changes, user.username)
+    names = {"open": ("mở khối Ảnh buổi lễ", "đóng khối Ảnh buổi lễ"),
+             "required": ("bắt buộc khảo sát trước khi tìm ảnh", "bỏ bắt buộc khảo sát"),
+             "accepting": ("mở nhận phiếu khảo sát", "ngừng nhận phiếu khảo sát")}
+    for key, value in changes.items():
+        act(user, names[key][0 if value else 1])
+    return out
+
+
+SurveyFilter = Literal["", "co", "chua"]
+
+
+@router.get("/survey/responses", dependencies=[Depends(need("yb.survey"))])
+def survey_responses(q: str = "", viec_lam: SurveyFilter = "", page: int = 1, size: int = 100):
+    rows = yb.survey_rows(q[:80], viec_lam)
+    size = max(10, min(size, 500))
+    page = max(1, page)
+    items = [{k: r[k] for k in ("mssv", "ho_ten", "email", "phone", "viec_lam", "created_at", "updated_at")}
+             for r in rows[(page - 1) * size: page * size]]
+    return {"total": len(rows), "page": page, "size": size, "items": items}
+
+
+@router.get("/survey/responses/{mssv}", dependencies=[Depends(need("yb.survey"))])
+def survey_response(mssv: str):
+    row = yb.survey_get(mssv)
+    if not row:
+        raise HTTPException(404, "Không có phiếu của MSSV này.")
+    return {"row": row, "labels": dict(zip(yb.SURVEY_COLS, yb.SURVEY_LABELS))}
+
+
+class SurveyDelete(BaseModel):
+    reset_ticket: bool = True
+
+
+@router.post("/survey/responses/{mssv}/delete")
+def survey_response_delete(mssv: str, body: SurveyDelete, user: AdminUser = Depends(need("yb.survey"))):
+    if not yb.survey_delete(mssv, body.reset_ticket):
+        raise HTTPException(404, "Không có phiếu của MSSV này.")
+    act(user, "xoá phiếu khảo sát" + (", bắt làm lại" if body.reset_ticket else ""), yb.norm_mssv(mssv))
+    return {"ok": True}
+
+
+def _cell(value) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text   # chặn công thức khi mở bằng Excel
+
+
+@router.get("/survey.csv")
+def survey_csv(q: str = "", viec_lam: SurveyFilter = "", user: AdminUser = Depends(need("yb.survey"))):
+    if "yb.export" not in perms_of(user):
+        raise HTTPException(403, "Cần quyền xuất CSV (yb.export).")
+    rows = yb.survey_rows(q[:80], viec_lam)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(yb.SURVEY_LABELS + ["Nộp lúc", "Sửa lúc"])
+    for r in reversed(rows):
+        w.writerow([_cell(r[c]) for c in yb.SURVEY_COLS] + [r["created_at"] or "", r["updated_at"] or ""])
+    act(user, "xuất CSV phiếu khảo sát", f"{len(rows)} phiếu")
+    return _csv(buf, "yearbook-khao-sat")
 
 
 # ---------- Khớp ảnh kỷ yếu với ảnh buổi lễ (app/yb_match.py) ----------

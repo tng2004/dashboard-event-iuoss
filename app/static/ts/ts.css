@@ -1,7 +1,6 @@
-/* Dashboard Tuyển sinh IU (/ts-admin): chuyển từ trang /admin của mini game, bỏ style inline (CSP). */
-:root{--bg:#F4F8FC;--surface:#fff;--surface2:#EEF4FA;--text:#0b2a45;--muted:#4b6b86;--line:#D5E2EE;--brand:#004B87;--brand2:#2A6FA8;--bar:#2A6FA8;--bar-bg:#E3EDF6;--ok:#1B7F4B;--warn:#9A6200;--bad:#B3361F;--okbg:#E4F5EC;--warnbg:#FFF2D6;--badbg:#FBE7E3}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0A1B2B;--surface:#10263B;--surface2:#16314A;--text:#E6F0F9;--muted:#9DB6CC;--line:#23425E;--brand:#6FA9DC;--brand2:#8FBFE8;--bar:#6FA9DC;--bar-bg:#1B3852;--ok:#5BD08F;--warn:#F0B84D;--bad:#FF8E78;--okbg:#10352A;--warnbg:#3A2E10;--badbg:#3B1D17}}
-:root[data-theme=dark]{--bg:#0A1B2B;--surface:#10263B;--surface2:#16314A;--text:#E6F0F9;--muted:#9DB6CC;--line:#23425E;--brand:#6FA9DC;--brand2:#8FBFE8;--bar:#6FA9DC;--bar-bg:#1B3852;--ok:#5BD08F;--warn:#F0B84D;--bad:#FF8E78;--okbg:#10352A;--warnbg:#3A2E10;--badbg:#3B1D17}
+/* Dashboard Tuyển sinh IU (/ts-admin): chuyển từ trang /admin của mini game, bỏ style inline (CSP).
+   Theo quy tắc chung Event Dashboard (static/shared/ed.css): chỉ nền trắng, không còn giao diện tối. */
+:root{--bg:#fff;--surface:#fff;--surface2:#f7f7fb;--text:#17153f;--muted:#6b6a98;--line:#e6e6f0;--brand:#3b39d6;--brand2:#2b28a8;--bar:#3b39d6;--bar-bg:#eef0ff;--ok:#1c6b3a;--warn:#7a4d00;--bad:#a12a3d;--okbg:#e7f6ec;--warnbg:#fff4d9;--badbg:#fdebef}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:500 14px/1.45 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 16px;flex-wrap:wrap}
@@ -15,8 +14,6 @@ header h1 span{font-weight:600}
 nav{display:flex;gap:4px;padding:8px 16px;overflow-x:auto;background:var(--surface);border-bottom:1px solid var(--line)}
 nav button{border:0;background:none;color:var(--muted);font:700 13px inherit;font-family:inherit;padding:8px 14px;border-radius:10px;cursor:pointer;white-space:nowrap}
 nav button[aria-selected=true]{background:var(--brand);color:#fff}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) nav button[aria-selected=true]{color:#0A1B2B}}
-:root[data-theme=dark] nav button[aria-selected=true]{color:#0A1B2B}
 main{max-width:1180px;margin:0 auto;padding:16px}
 .grid{display:grid;gap:12px}
 .tiles{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
@@ -49,8 +46,6 @@ input[type=checkbox]{min-width:auto}
 .w70{width:70px}.w80{width:80px}.w90{width:90px}
 .wide{width:100%;min-width:200px}
 .b{font:800 13px inherit;font-family:inherit;border:0;border-radius:10px;padding:9px 14px;background:var(--brand);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .b{color:#0A1B2B}}
-:root[data-theme=dark] .b{color:#0A1B2B}
 .b.ghost{background:var(--surface2);color:var(--text);border:1.5px solid var(--line)}
 .b.danger{background:var(--bad);color:#fff}
 .b:disabled{opacity:.5;cursor:default}
@@ -78,3 +73,22 @@ input[type=checkbox]{min-width:auto}
 #boot{max-width:420px;margin:18vh auto;text-align:center}
 @media (max-width:600px){main{padding:10px}.tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Event Dashboard: khung chung, nút bo tròn, chữ đậm vừa */
+main{max-width:1240px;width:100%;padding:24px 28px 48px}
+.b{border-radius:999px;font-weight:600;padding:9px 16px}
+.b.ghost{background:#fff;border:1px solid var(--line);color:var(--muted)}
+.b.ghost:hover{border-color:var(--brand);color:var(--brand)}
+.card{border-radius:16px;padding:18px 20px}
+.card h2{font-weight:700;letter-spacing:.06em}
+.tile .v{font-weight:700}
+input,select{background:#fff;border:1px solid #d4d5e8;font-weight:500}
+.kb-text{background:#fff}
+.ed-ico{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+@media (max-width:900px){main{padding:16px 12px 40px}.ed-hide-m{display:none!important}}
+@media (max-width:600px){main{padding:12px 10px 40px}}
+
+/* thanh trên của khung chung: không xuống dòng như header cũ */
+header.ed-top{flex-wrap:nowrap;padding:0 20px;gap:10px}
+.ed-top-title{flex:1}
+.ed-top-right{flex:none}
+@media (max-width:900px){header.ed-top{padding:0 12px;gap:8px}}

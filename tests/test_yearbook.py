@@ -227,3 +227,40 @@ def test_ceremony_matching(client, monkeypatch):
     assert yb_match.status()["no_face"] == 1
     assert client.get("/api/yb/ceremony/matches/ITITIU21009", headers=h).json()["photos"] == []
     assert yb_match.status()["last"]["matched"] == 1   # quét chọn lọc không ghi đè "lần quét toàn bộ gần nhất"
+
+
+def test_survey_controls(client):
+    import json
+    eng = yb.engine()
+    with eng.begin() as conn:
+        conn.execute(yb.survey_tickets.insert().values(id="a" * 32, ip="1.2.3.4", done_at=yb.func.now()))
+        conn.execute(yb.survey_responses.insert().values(
+            mssv="ITITIU21001", ho_ten="Nguyễn Văn A", email="a@x.vn", phone="0901234567", viec_lam="Đã có việc làm",
+            khu_vuc="Tư nhân", linh_vuc="Khác: Robot", kenh="Tự chủ động tìm kiếm", ho_tro="Đào tạo kỹ năng mềm | Khác: =x",
+            gop_y="=SUM(A1)", ticket="a" * 32, ip="1.2.3.4"))
+    mgr, viewer = login(client, "ybmanager"), login(client, "ybviewer")
+
+    d = client.get("/api/yb/survey", headers=viewer).json()   # thống kê: ai vào dashboard cũng xem được
+    assert d["stats"]["total"] == 1 and d["stats"]["inList"] == 1
+    assert {"label": "Khác", "n": 1} in d["stats"]["charts"]["linh_vuc"]
+    assert d["settings"]["required"] is True and d["settings"]["open"] is None
+    # phiếu từng người (email, SĐT) và điều khiển cần quyền riêng
+    assert client.get("/api/yb/survey/responses", headers=viewer).status_code == 403
+    assert client.put("/api/yb/survey/settings", json={"open": True}, headers=viewer).status_code == 403
+
+    r = client.get("/api/yb/survey/responses?q=a@x", headers=mgr).json()
+    assert r["total"] == 1 and r["items"][0]["phone"] == "0901234567"
+    assert client.get("/api/yb/survey/responses?q=@@", headers=mgr).json()["total"] == 0
+    assert client.get("/api/yb/survey/responses/ititiu21001", headers=mgr).json()["row"]["gop_y"] == "=SUM(A1)"
+    csv_text = client.get("/api/yb/survey.csv", headers=mgr).content.decode("utf-8-sig")
+    assert "'=SUM(A1)" in csv_text and "Nguyễn Văn A" in csv_text
+
+    s = client.put("/api/yb/survey/settings", json={"open": True, "accepting": False}, headers=mgr).json()
+    assert s["open"] is True and s["accepting"] is False and s["required"] is True and s["updated_by"] == "ybmanager"
+    saved = json.loads((YB_DIR / "data" / "grad-settings.json").read_text("utf-8"))
+    assert saved["open"] is True and saved["accepting"] is False
+
+    assert client.post("/api/yb/survey/responses/ITITIU21001/delete", json={"reset_ticket": True}, headers=mgr).json()["ok"]
+    with eng.connect() as conn:
+        assert conn.execute(yb.select(yb.survey_tickets.c.done_at)).scalar() is None
+    assert client.post("/api/yb/survey/responses/ITITIU21001/delete", json={}, headers=mgr).status_code == 404

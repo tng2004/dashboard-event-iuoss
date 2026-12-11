@@ -1,0 +1,90 @@
+/* Event Dashboard: quy tắc thiết kế chung cho mọi dashboard, lấy từ Dashboard HCMIU Run Data.
+   - Chỉ nền trắng: trang, menu trái, thanh trên, thẻ đều #fff; phân vùng bằng đường kẻ mảnh, không nền tối, không gradient.
+   - Một màu nhấn: chàm #3b39d6 (nút chính, mục menu đang chọn, liên kết). Màu trạng thái chỉ dùng cho nhãn ok / cảnh báo / lỗi.
+   - Chữ Be Vietnam Pro; tiêu đề trang IN HOA đậm; nút bo tròn hẳn (pill); thẻ bo 16px, viền 1px.
+   - Khung: menu trái 248px (logo IU + "Event Dashboard" ở góc trên trái, luôn như nhau), thanh trên 60px
+     (nút menu, ngữ cảnh / chọn sự kiện, bên phải: VI/EN, người dùng). Điện thoại: menu trượt ra từ trái.
+   File này nạp SAU CSS riêng của từng dashboard. */
+:root {
+  --ed-accent: #3b39d6; --ed-accent-2: #2b28a8; --ed-accent-soft: #eef0ff; --ed-accent-line: #c9cbf5;
+  --ed-ink: #17153f; --ed-text-2: #3a3870; --ed-muted: #6b6a98;
+  --ed-line: #e6e6f0; --ed-line-2: #f0f0f6; --ed-field: #d4d5e8; --ed-hover: #f6f6fb;
+  --ed-ok: #1c6b3a; --ed-ok-bg: #e7f6ec; --ed-warn: #7a4d00; --ed-warn-bg: #fff4d9; --ed-err: #a12a3d; --ed-err-bg: #fdebef;
+  --ed-r: 12px; --ed-r-lg: 16px; --ed-side: 248px; --ed-top: 60px;
+  --ed-sans: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+html, body { background: #fff !important; }
+body { font-family: var(--ed-sans) !important; color: var(--ed-ink); }
+
+/* ---------- Nút ngôn ngữ VI / EN ---------- */
+.ed-lang { display: inline-flex; flex: none; padding: 2px; border-radius: 999px; border: 1px solid var(--ed-line); background: #fff; }
+.ed-lang button { min-width: 34px; height: 28px; padding: 0 9px; border: 0; border-radius: 999px; background: none;
+  font: 700 12px/1 var(--ed-sans); color: var(--ed-muted); cursor: pointer; }
+.ed-lang button:hover { color: var(--ed-accent); }
+.ed-lang button.on { background: var(--ed-accent); color: #fff; }
+.ed-login-lang { position: absolute; top: 16px; right: 16px; }
+
+/* ---------- Logo góc trên trái: luôn "Event Dashboard" ---------- */
+.ed-brand { display: flex; align-items: center; gap: 10px; min-height: var(--ed-top); padding: 0 18px; color: var(--ed-ink);
+  text-decoration: none; border-bottom: 1px solid var(--ed-line); flex: none; }
+.ed-brand img { width: 34px; height: 34px; border-radius: 50%; background: #fff; flex: none; }
+.ed-brand b { display: block; font: 700 15px/1.15 var(--ed-sans); letter-spacing: .01em; }
+.ed-brand small { display: block; margin-top: 2px; font: 500 11.5px/1.2 var(--ed-sans); color: var(--ed-muted); letter-spacing: .02em; }
+.ed-brand:hover b { color: var(--ed-accent); }
+
+/* ---------- Khung chung (hub, Tuyển sinh, Chứng nhận dùng trực tiếp) ---------- */
+.ed-shell { display: flex; min-height: 100svh; background: #fff; }
+.ed-side { position: sticky; top: 0; height: 100svh; width: var(--ed-side); flex: none; display: flex; flex-direction: column;
+  background: #fff; border-right: 1px solid var(--ed-line); overflow-y: auto; z-index: 40; }
+.ed-nav { padding: 10px 12px 20px; display: grid; gap: 2px; align-content: start; }
+.ed-nav-head { margin: 14px 12px 6px; font: 600 11px/1.2 var(--ed-sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ed-muted); }
+.ed-nav a, .ed-nav button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 14px; border: 0;
+  border-radius: 999px; background: none; color: var(--ed-text-2); font: 500 14px/1.2 var(--ed-sans); text-align: left;
+  text-decoration: none; cursor: pointer; }
+.ed-nav a:hover, .ed-nav button:hover { background: var(--ed-hover); color: var(--ed-ink); }
+.ed-nav a.on, .ed-nav button.on, .ed-nav [aria-selected="true"] { background: var(--ed-accent-soft); color: var(--ed-accent); font-weight: 700; }
+.ed-nav .count { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 99px; background: var(--ed-line-2); color: var(--ed-muted);
+  font-size: 12px; font-weight: 600; text-align: center; }
+.ed-side-foot { margin-top: auto; padding: 12px; border-top: 1px solid var(--ed-line); display: grid; gap: 6px; }
+.ed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ed-top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; height: var(--ed-top); padding: 0 20px;
+  background: #fff; border-bottom: 1px solid var(--ed-line); }
+.ed-top-title { min-width: 0; font: 600 15px/1.2 var(--ed-sans); color: var(--ed-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.ed-user { display: flex; align-items: center; gap: 8px; color: var(--ed-text-2); font-weight: 500; white-space: nowrap; }
+.ed-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ed-accent-soft);
+  color: var(--ed-accent); font: 700 13px/1 var(--ed-sans); flex: none; }
+.ed-menu-btn { display: none !important; }
+.ed-ico { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ed-content { width: 100%; max-width: 1240px; margin: 0 auto; padding: 24px 28px 48px; }
+.ed-page-head { margin: 0 0 20px; }
+.ed-page-head h1 { margin: 0; font: 700 21px/1.25 var(--ed-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--ed-ink); }
+.ed-page-head p { margin: 4px 0 0; color: var(--ed-muted); }
+.ed-scrim { position: fixed; inset: 0; z-index: 35; background: rgba(23, 21, 63, .28); }
+
+/* nút dùng chung */
+.ed-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 15px; border-radius: 999px;
+  border: 1px solid var(--ed-line); background: #fff; color: var(--ed-text-2); font: 600 13.5px/1 var(--ed-sans); text-decoration: none;
+  cursor: pointer; white-space: nowrap; }
+.ed-btn:hover { border-color: var(--ed-accent); color: var(--ed-accent); }
+.ed-btn.primary { background: var(--ed-accent); border-color: var(--ed-accent); color: #fff; }
+.ed-btn.primary:hover { background: var(--ed-accent-2); border-color: var(--ed-accent-2); color: #fff; }
+.ed-icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 999px; border: 1px solid var(--ed-line);
+  background: #fff; color: var(--ed-text-2); cursor: pointer; text-decoration: none; }
+.ed-icon-btn:hover { border-color: var(--ed-accent); color: var(--ed-accent); }
+
+@media (max-width: 900px) {
+  .ed-side { position: fixed; left: 0; top: 0; width: 272px; translate: -100% 0; transition: translate .22s ease; box-shadow: none; }
+  .ed-shell.open .ed-side { translate: 0 0; box-shadow: 0 0 0 100vmax rgba(23, 21, 63, .28); }
+  .ed-menu-btn { display: inline-grid !important; }
+  .ed-top { padding: 0 12px; gap: 8px; }
+  .ed-content { padding: 18px 14px 40px; }
+  .ed-user-name, .ed-hide-m { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) { .ed-side { transition: none; } }
+
+/* các dashboard có sẵn CSS cho nav/header theo thẻ: trả về kiểu của khung chung */
+.ed-side .ed-nav { display: grid; flex-direction: column; overflow: visible; border: 0; background: none; padding: 10px 12px 20px; }
+.ed-side .ed-nav button[aria-selected="true"] { background: var(--ed-accent-soft); color: var(--ed-accent); }
+.ed-nav .ico, .ed-nav .ed-ico { width: 18px; height: 18px; }
+

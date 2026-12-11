@@ -3,7 +3,7 @@
 :root {
   --night: #12103f; --night-2: #1b1857; --indigo: #3b39d6; --indigo-2: #2b28a8; --indigo-soft: #e9e9ff;
   --lime: #d6f56b; --lime-2: #ecffb0; --lime-ink: #3d4a06; --pink: #ff6fb1;
-  --bg: #f3f3fb; --surface: #ffffff; --surface-2: #f7f7fd; --hover: #efeffc;
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #f7f7fd; --hover: #efeffc;
   --line: #e0e0f2; --line-2: #ececf8; --field: #cfd0ea;
   --ink: #17153f; --text-2: #3a3870; --muted: #6b6a98;
   --ok: #1c6b3a; --ok-bg: #e5f6ea; --ok-line: #b6e2c3;
@@ -699,3 +699,48 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--i
 #pg-viewer { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; align-content: center; justify-items: center; }
 @media (max-width: 640px) { #pg-viewer { padding: 60px 12px 24px; } }
 #pg-viewer img { width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 230px); object-fit: contain; align-self: center; }
+
+/* ---------- Event Dashboard (12/2026): chỉ nền trắng, đồng bộ với mọi dashboard (static/shared/ed.css) ---------- */
+:root { --shadow: none; }
+::selection { background: var(--indigo-soft); color: var(--ink); }
+.login-screen { background: #fff; }
+.login-screen::before, .login-screen::after { display: none; }
+.login-box { box-shadow: none; border: 1px solid var(--line); border-radius: 20px; }
+.login-logo { box-shadow: none; }
+.login-box h1 { color: var(--ink); }
+.btn.dark { background: var(--indigo); color: #fff; }
+.btn.dark:hover { background: var(--indigo-2); }
+.sider { width: 248px; background: #fff; background-image: none; color: var(--text-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.sider .ed-brand { padding: 0 18px; }
+.nav-head { color: var(--muted); }
+.nav button:hover { background: var(--hover); color: var(--ink); }
+.nav button.active { background: var(--indigo-soft); color: var(--indigo); }
+.layout.collapsed .sider .ed-brand { justify-content: center; padding: 0; }
+.layout.collapsed .sider .ed-brand span { display: none; }
+.scrim { background: rgba(23, 21, 63, .28); }
+.appbar { background: #fff; backdrop-filter: none; height: 60px; }
+.avatar { background: var(--indigo-soft); color: var(--indigo); }
+.page-head { background: #fff; }
+.page-head h1 { color: var(--ink); }
+.card { box-shadow: none; }
+.event-banner { color: var(--ink); background: #fff; border: 1px solid var(--line); }
+.event-banner .eyebrow { color: var(--indigo); }
+.event-banner .muted { color: var(--muted); }
+.event-banner .tag.lime, .tag.lime { background: var(--indigo-soft); color: var(--indigo); border-color: var(--indigo-soft); }
+.stat b, .pk-count b, .stat-inline b, .ms-counts b, .cg-counts b, .cm-counts b, .cm-subj, .pf-who b, .cr-tile b, .pg-tile b { color: var(--ink); }
+.bar i { background: var(--indigo); }
+.bar.lime i { background: var(--indigo); }
+.feed .size { background: var(--indigo-soft); color: var(--indigo); }
+.size-box { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+.size-box b { color: var(--indigo); }
+.code { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); }
+.cg-steps li.done b { background: var(--indigo); border-color: var(--indigo); color: #fff; }
+.cg-samples .chip.on { background: var(--indigo); border-color: var(--indigo); }
+.cg-box i { background: #fff; }
+.toast { background: var(--ink); }
+.toast.ok::before { background: #7dd99a; }
+.dialog { box-shadow: 0 20px 60px rgba(23, 21, 63, .18); }
+.dialog::backdrop { background: rgba(23, 21, 63, .28); backdrop-filter: none; }
+@media (max-width: 900px) { .sider { width: 272px; } }
+.event-banner .tag { background: var(--surface-2); color: var(--text-2); border-color: var(--line); }
+.event-banner .tag.lime { background: var(--indigo-soft); color: var(--indigo); border-color: var(--indigo-soft); }

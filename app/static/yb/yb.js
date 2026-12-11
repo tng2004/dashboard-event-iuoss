@@ -88,6 +88,7 @@ function getSession() {
   } catch { return ""; }
 }
 if (ON_HUB) document.getElementById("hubLink").hidden = false;
+else document.getElementById("edBrand").removeAttribute("href");   // yearbook.iuoss.com/admin: "/" là trang yearbook công khai
 function setSession(v, remember) {
   try {
     sessionStorage.removeItem(KEY); localStorage.removeItem(KEY);
@@ -284,6 +285,7 @@ const VIEWS = [
   { id: "kiem-tra", label: "Kiểm tra dữ liệu", icon: "check", perm: "yb.view", render: viewIntegrity },
   { id: "thung-rac", label: "Thùng rác", icon: "trash", perm: "yb.delete", render: viewTrash },
   { id: "buoi-le", label: "Ảnh buổi lễ", icon: "cap", perm: "yb.view", group: "Buổi lễ & hoạt động", render: viewCeremony },
+  { id: "khao-sat", label: "Phiếu khảo sát", icon: "check", perm: "yb.view", render: viewSurvey },
   { id: "hoat-dong", label: "Tra cứu & tải ảnh", icon: "pulse", perm: "yb.view", render: viewActivity },
   { id: "nhat-ky", label: "Nhật ký thao tác", icon: "history", perm: "logs", render: viewLogs },
   { id: "tai-khoan", label: "Tài khoản", icon: "user", perm: "admins", group: "Phân quyền", render: viewAdmins },
@@ -404,7 +406,7 @@ async function viewOverview() {
       stat("Ảnh đã nhận diện", num(c.photos), c.errors ? `${num(c.errors)} ảnh lỗi` : "không có ảnh lỗi", { warn: c.errors > 0 }),
       stat("Khuôn mặt", num(c.faces), "đã lưu mã nhận diện"),
       stat("Tìm ảnh bằng selfie", c.search_on ? "Đang mở" : "Đang tắt", c.name),
-      stat("Phiếu khảo sát", `${num(d.surveyDone)} / ${num(d.surveyTickets)}`, "đã nộp / đã mở Form")));
+      stat("Phiếu khảo sát", `${num(d.surveyDone)} / ${num(d.surveyTickets)}`, "đã nộp / đã mở phiếu", { href: "#/khao-sat" })));
   }
   out.push(cer);
   if (d.job && d.job.state === "running") out.unshift(h("p", { class: "note" }, `Đang nhập ảnh (${d.job.note}): ${num(d.job.done)}/${num(d.job.total)}.`));
@@ -651,7 +653,7 @@ async function viewUpload() {
   const results = h("div");
   const setBar = (bar, a, b) => { bar.hidden = false; bar.firstChild.style.width = pct(a, b) + "%"; };
   const files = h("div", { class: "card" }, h("h3", {}, "Ảnh lẻ (nhiều file)"),
-    h("p", { class: "muted" }, "Tên file bắt đầu bằng MSSV: ITITIU21001.jpg, ITITIU21001_2.jpg… Mỗi lần tối đa vài trăm ảnh; nhiều hơn hãy nén zip."),
+    null,
     dropZone({ multiple: true, label: "Kéo thả ảnh vào đây hoặc bấm để chọn", hint: "JPG, PNG, WEBP · tối đa 40 MB mỗi ảnh",
       onFiles: async (list) => {
         results.replaceChildren(h("p", { class: "muted" }, `Đang tải ${list.length} ảnh…`));
@@ -667,7 +669,7 @@ async function viewUpload() {
   const zipBar = h("div", { class: "progress", hidden: true }, h("i"));
   const zipNote = h("p", { class: "muted" });
   const zip = h("div", { class: "card" }, h("h3", {}, "File zip"),
-    h("p", { class: "muted" }, "Trong zip: ảnh đặt tên theo MSSV, hoặc mỗi sinh viên một thư mục tên MSSV (ITITIU21001/anh1.jpg). Xử lý chạy nền, có thể rời trang."),
+    null,
     dropZone({ multiple: false, accept: ".zip,application/zip", label: "Chọn file .zip", hint: "Tối đa 1 GB mỗi lần",
       onFiles: (list) => {
         const f = list[0];
@@ -776,7 +778,7 @@ async function viewRefs() {
   }
   return [...head, h("div", { class: "card" }, tools, h("div", { class: "toolbar" }, h("span", { class: "grow" }), info),
     h("div", { class: "tbl-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["MSSV", "Họ tên", "Mã 6 số", "Ảnh", ""].map((t, i) => h("th", { class: i === 3 ? "num" : "" }, t)))), tbody)), pager),
-    h("p", { class: "muted small" }, "Mỗi lần lưu, bản refs.csv cũ được giữ lại trong yearbook/data/refs-history. Trang yearbook tự đọc lại danh sách sau khi lưu.")];
+    null];
 }
 
 function importRefs() {
@@ -876,13 +878,13 @@ async function viewCeremony() {
       stat("Ảnh đã nhận diện", num(e.photos), `mới nhất ${dt(e.last_photo_at)}`),
       stat("Khuôn mặt", num(e.faces), e.photos ? `~${(e.faces / e.photos).toFixed(1)} mặt mỗi ảnh` : ""),
       stat("Ảnh lỗi", num(e.errors), "không đọc được", { warn: e.errors > 0 }),
-      stat("Khảo sát IU Alumni", `${num(d.survey.done)} / ${num(d.survey.tickets)}`, "đã nộp / đã mở Form", { bar: pct(d.survey.done, d.survey.tickets) })),
+      stat("Phiếu khảo sát", `${num(d.survey.done)} / ${num(d.survey.tickets)}`, "đã nộp / đã mở phiếu", { bar: pct(d.survey.done, d.survey.tickets), href: "#/khao-sat" })),
     h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, e.name), h("span", { class: "sp" }),
       h("label", { class: "switch" }, sw, h("span", {}, "Cho tìm ảnh bằng selfie"))),
       h("dl", { class: "kv" }, h("dt", {}, "Mã sự kiện"), h("dd", { class: "mono" }, e.slug), h("dt", {}, "Thư mục ảnh gốc"), h("dd", { class: "mono" }, e.source_dir),
         h("dt", {}, "Cho tải ảnh gốc"), h("dd", {}, e.allow_original ? "Có" : "Không (chỉ bản xem trước)"),
         h("dt", {}, "Sự kiện"), h("dd", {}, e.is_active ? "Đang mở" : "Đã đóng")),
-      h("p", { class: "muted small" }, "Thêm ảnh: chép vào thư mục ảnh gốc rồi chạy nhận diện (manage.py index … --watch) trên máy chủ Album.")),
+      null),
     h("div", { class: "card" }, h("h3", {}, `Ảnh lỗi (${num(d.errors.length)})`), d.errors.length
       ? h("div", { class: "tbl-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "File"), h("th", {}, "Lỗi"))), h("tbody", {}, d.errors.map((x) => h("tr", {}, h("td", { class: "mono" }, x.path), h("td", { class: "small" }, x.error || ""))))))
       : h("p", { class: "muted" }, "Không có ảnh lỗi.")),
@@ -971,7 +973,7 @@ function matchSection() {
     h("div", { class: "card-head" }, h("h3", {}, "Khớp ảnh kỷ yếu với ảnh buổi lễ"), h("span", { class: "sp" }),
       can("yb.export") ? h("button", { class: "btn sm", onclick: () => guard(() => download("/ceremony/matches.csv?" + new URLSearchParams({ q: st.q, status: st.status }))) }, ico("download", "ico sm"), "Xuất CSV") : null,
       can("yb.ceremony") ? h("button", { class: "btn sm primary", onclick: () => run() }, "Quét lại toàn bộ") : null),
-    h("p", { class: "muted small" }, "Nhận diện khuôn mặt trong ảnh kỷ yếu của từng sinh viên rồi tìm trong ảnh buổi lễ, cùng mô hình và ngưỡng với tìm ảnh bằng selfie. Kết quả chỉ xem trong dashboard này, không hiện trên trang yearbook."),
+    null,
     statsBox, jobBox,
     h("div", { class: "toolbar" },
       h("div", { class: "search" }, ico("search", "ico sm"), h("input", { type: "search", placeholder: "Tìm MSSV hoặc họ tên…", oninput: debounce((e) => { st.q = e.target.value.trim(); st.page = 1; guard(load); }, 300) })),
@@ -981,6 +983,122 @@ function matchSection() {
     pager);
   guard(load);
   return [card, detail];
+}
+
+/* ================= Phiếu khảo sát buổi lễ ================= */
+
+const SURVEY_Q = [
+  ["viec_lam", "1. Tình hình việc làm"], ["khu_vuc", "2.1 Khu vực làm việc"], ["linh_vuc", "2.2 Lĩnh vực"],
+  ["kenh", "2.3 Kênh tìm được việc"], ["kenh_truong", "2.3 Kênh thông tin của Trường"], ["ly_do", "3. Lý do chưa có việc"],
+  ["hoc_tiep", "3. Hình thức học tiếp"], ["ho_tro", "4. Mong muốn Nhà trường hỗ trợ (tối đa 2)"],
+];
+
+function barList(title, items, total) {
+  return h("div", { class: "card" }, h("h3", {}, title), items.length
+    ? h("div", { class: "hbars" }, items.map((x) => h("div", { class: "hbar" },
+      h("div", { class: "hbar-l" }, h("span", {}, x.label), h("b", {}, `${num(x.n)} · ${pct(x.n, total)}%`)),
+      h("div", { class: "bar" }, barFill(pct(x.n, total))))))
+    : h("p", { class: "muted" }, "Chưa có câu trả lời."));
+}
+
+async function viewSurvey() {
+  const d = await api("/survey");
+  const s = d.stats, cfg = d.settings;
+  const manage = can("yb.ceremony");
+  const SW = [
+    ["open", "Hiện khối Ảnh buổi lễ trên trang chủ", "Tắt: trang yearbook hiện “Sắp mở”, không ai làm phiếu hay tìm ảnh được.",
+      ["Mở khối Ảnh buổi lễ?", "Trang chủ yearbook sẽ hiện phiếu khảo sát và tìm ảnh bằng selfie."], ["Đóng khối Ảnh buổi lễ?", "Trang chủ sẽ hiện “Sắp mở”; người đã nộp phiếu cũng không tìm được ảnh cho tới khi mở lại."]],
+    ["accepting", "Nhận phiếu mới", "Tắt: không nhận phiếu mới hay sửa phiếu; người đã nộp vẫn tìm ảnh được.",
+      ["Mở nhận phiếu?", "Sinh viên lại nộp được phiếu khảo sát."], ["Ngừng nhận phiếu?", "Người chưa nộp sẽ không vào được bước tìm ảnh (trừ khi tắt “Bắt buộc khảo sát”)."]],
+    ["required", "Bắt buộc nộp phiếu trước khi tìm ảnh", "Tắt: ai vào trang cũng tìm ảnh bằng selfie ngay, không cần phiếu.",
+      ["Bắt buộc khảo sát?", "Sinh viên phải nộp phiếu rồi mới tìm được ảnh buổi lễ."], ["Bỏ bắt buộc khảo sát?", "Mọi người tìm ảnh được ngay mà không cần nộp phiếu."]],
+  ];
+  const switches = SW.map(([key, label, hint, onTxt, offTxt]) => {
+    const input = h("input", { type: "checkbox", checked: !!cfg[key], disabled: !manage });
+    input.onchange = async () => {
+      const on = input.checked;
+      const [t, txt] = on ? onTxt : offTxt;
+      if (!await confirmBox(t, txt, on ? "Bật" : "Tắt", !on)) { input.checked = !on; return; }
+      guard(async () => { await api("/survey/settings", { method: "PUT", json: { [key]: on } }); rerender(); }, "Đã lưu. Trang yearbook áp dụng trong vài giây.");
+    };
+    return h("div", { class: "sw-row" }, h("label", { class: "switch" }, input, h("span", {}, label)),
+      key === "open" && cfg.open === null ? h("small", { class: "muted" }, "Đang theo GRAD_OPEN trong .env") : null);
+  });
+  const settingsCard = h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", {}, "Điều khiển"), h("span", { class: "sp" }),
+      cfg.updated_at ? h("small", { class: "muted" }, `Sửa lần cuối ${dt(cfg.updated_at)} · ${cfg.updated_by || ""}`) : null),
+    h("div", { class: "sw-list" }, switches),
+    manage ? null : h("p", { class: "muted small" }, "Cần quyền “Ảnh buổi lễ” (yb.ceremony) để thay đổi."));
+
+  const co = (s.charts.viec_lam.find((x) => x.label === "Đã có việc làm") || {}).n || 0;
+  const out = [
+    h("div", { class: "stats" },
+      stat("Phiếu đã nộp", num(s.total), `${num(s.inList)} / ${num(s.students)} sinh viên trong danh sách`, { bar: pct(s.inList, s.students) }),
+      stat("Đã có việc làm", num(co), `${pct(co, s.total)}% số phiếu`),
+      stat("Chưa có việc làm", num(s.total - co), `${pct(s.total - co, s.total)}% số phiếu`),
+      stat("Trình duyệt đã nộp", `${num(s.ticketsDone)} / ${num(s.tickets)}`, "đã nộp / đã mở phiếu")),
+    settingsCard,
+  ];
+  if (s.byDay.length) {
+    const max = Math.max(...s.byDay.map((x) => x.n));
+    out.push(h("div", { class: "card" }, h("h3", {}, "Số phiếu theo ngày"), h("div", { class: "hbars" }, s.byDay.slice(-30).map((x) => h("div", { class: "hbar" },
+      h("div", { class: "hbar-l" }, h("span", {}, x.day.split("-").reverse().join("/")), h("b", {}, num(x.n))), h("div", { class: "bar" }, barFill(pct(x.n, max))))))));
+  }
+  out.push(h("div", { class: "grid2" }, SURVEY_Q.map(([k, t]) => barList(t, s.charts[k], k === "ho_tro" ? s.total : s.charts[k].reduce((a, x) => a + x.n, 0)))));
+  if (can("yb.survey")) out.push(surveyTable());
+  else out.push(h("p", { class: "muted small" }, "Cần quyền “Phiếu khảo sát” (yb.survey) để xem từng phiếu."));
+  return out;
+}
+
+function surveyTable() {
+  const st = { q: "", viec_lam: "", page: 1 };
+  const tbody = h("tbody");
+  const info = h("span", { class: "muted" });
+  const pager = h("div", { class: "pager" });
+
+  const showOne = async (mssv) => {
+    const d = await api("/survey/responses/" + encodeURIComponent(mssv));
+    const r = d.row;
+    const rows = Object.entries(d.labels).filter(([k]) => r[k] !== null && r[k] !== "").flatMap(([k, l]) => [h("dt", {}, l), h("dd", { class: k === "gop_y" || k === "ho_tro" ? "pre" : "" }, k === "ho_tro" ? r[k].split(" | ").join("\n") : r[k])]);
+    rows.push(h("dt", {}, "Nộp lúc"), h("dd", {}, dt(r.created_at)), h("dt", {}, "Sửa lúc"), h("dd", {}, dt(r.updated_at)));
+    dialog({ title: `Phiếu của ${r.mssv}`, wide: true, body: [h("dl", { class: "kv" }, rows)] });
+  };
+  const remove = async (r) => {
+    const reset = h("input", { type: "checkbox", checked: true });
+    const ok = await dialog({ title: `Xoá phiếu của ${r.mssv}?`, body: [
+      h("p", {}, `${r.ho_ten} · ${r.email}. Câu trả lời bị xoá hẳn, không khôi phục được.`),
+      h("label", { class: "check" }, reset, h("span", {}, "Bắt làm lại: trình duyệt đã nộp phiếu này phải nộp lại mới tìm được ảnh")),
+    ], actions: [{ label: "Xoá phiếu", cls: "danger", run: () => api(`/survey/responses/${encodeURIComponent(r.mssv)}/delete`, { method: "POST", json: { reset_ticket: reset.checked } }) }] });
+    if (ok) { toast("Đã xoá phiếu."); guard(load); }
+  };
+
+  const load = async () => {
+    const d = await api("/survey/responses?" + new URLSearchParams({ q: st.q, viec_lam: st.viec_lam, page: st.page }));
+    const pages = Math.max(1, Math.ceil(d.total / d.size));
+    info.textContent = `${num(d.total)} phiếu`;
+    tbody.replaceChildren(...(d.items.length ? d.items.map((r) => h("tr", {},
+      h("td", {}, h("a", { class: "mono", href: "#/sinh-vien/" + r.mssv }, r.mssv)), h("td", {}, r.ho_ten),
+      h("td", { class: "small" }, r.email), h("td", { class: "small mono" }, r.phone),
+      h("td", {}, h("span", { class: "badge " + (r.viec_lam === "Đã có việc làm" ? "ok" : "gold") }, r.viec_lam)),
+      h("td", { class: "small" }, dt(r.updated_at)),
+      h("td", {}, h("div", { class: "row" },
+        h("button", { class: "btn sm", onclick: () => guard(() => showOne(r.mssv)) }, "Xem"),
+        h("button", { class: "btn sm ghost danger", onclick: () => remove(r) }, "Xoá")))))
+      : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, "Chưa có phiếu nào."))]));
+    pager.replaceChildren(h("button", { class: "btn sm", disabled: st.page <= 1, onclick: () => { st.page--; guard(load); } }, "‹ Trước"), `Trang ${st.page}/${pages}`,
+      h("button", { class: "btn sm", disabled: st.page >= pages, onclick: () => { st.page++; guard(load); } }, "Sau ›"));
+  };
+  const filter = h("select", { onchange: (e) => { st.viec_lam = e.target.value; st.page = 1; guard(load); } },
+    [["", "Tất cả"], ["co", "Đã có việc làm"], ["chua", "Chưa có việc làm"]].map(([v, l]) => h("option", { value: v }, l)));
+  guard(load);
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", {}, "Từng phiếu"), h("span", { class: "sp" }),
+      can("yb.export") ? h("button", { class: "btn sm", onclick: () => guard(() => download("/survey.csv?" + new URLSearchParams({ q: st.q, viec_lam: st.viec_lam }))) }, ico("download", "ico sm"), "Xuất CSV") : null),
+    h("div", { class: "toolbar" },
+      h("div", { class: "search" }, ico("search", "ico sm"), h("input", { type: "search", placeholder: "Tìm MSSV, họ tên, email, SĐT…", oninput: debounce((e) => { st.q = e.target.value.trim(); st.page = 1; guard(load); }, 300) })),
+      filter, info),
+    h("div", { class: "tbl-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["MSSV", "Họ tên", "Email", "SĐT", "Việc làm", "Nộp / sửa lúc", ""].map((t) => h("th", {}, t)))), tbody)),
+    pager);
 }
 
 /* ================= Tra cứu & tải ảnh ================= */
